@@ -1,43 +1,51 @@
 from ExtensionSDK import DGXExtensionContext
-from pynput import mouse
 
 _ctx = None
 nm = 50
-listener = None
+
 
 def activate(ctx: DGXExtensionContext):
-    global _ctx, nm, listener
+    global _ctx, nm
     _ctx = ctx
 
-    ctx.shortcuts.register("Ctrl+Alt+C", say, "toggle")
+    ctx.shortcuts.register("Ctrl+Alt+C", say, "Toggle Volume Info")
     nm = ctx.audio.get_music_volume()
-    ctx.notifications.show("Volume Control", f"Volume Control extension activated! Volume: {nm}%")
+    ctx.notifications.show("Volume Control", f"Volume Control extension activated! Current volume: {nm}%")
 
-    listener = mouse.Listener(on_scroll=on_scroll)
-    listener.start()
-    print("Listening for mouse scroll...")
+    # Native ExtensionSDK mouse scroll hook (Works in-IDE and globally)
+    ctx.mouse.on_scroll(on_scroll)
+    print("Volume Control extension: listening for mouse scroll...")
 
 def on_scroll(x, y, dx, dy):
     """
     Callback triggered whenever a scroll event occurs.
-    dy > 0 means scrolling UP
-    dy < 0 means scrolling DOWN
+    dy > 0 means scrolling UP (increase volume)
+    dy < 0 means scrolling DOWN (decrease volume)
     """
+    global _ctx, nm
+    if not _ctx:
+        return
+
+    curr_vol = _ctx.audio.get_music_volume()
     if dy > 0:
-        print(f"Scrolled UP at position ({x}, {y})")
+        new_vol = min(100, curr_vol + 5)
+        _ctx.audio.set_music_volume(new_vol)
+        nm = new_vol
+        print(f"[Volume Control] Scrolled UP -> Volume: {new_vol}%")
     elif dy < 0:
-        print(f"Scrolled DOWN at position ({x}, {y})")
+        new_vol = max(0, curr_vol - 5)
+        _ctx.audio.set_music_volume(new_vol)
+        nm = new_vol
+        print(f"[Volume Control] Scrolled DOWN -> Volume: {new_vol}%")
 
 def deactivate(ctx: DGXExtensionContext):
-    global listener, _ctx
-    if listener:
-        listener.stop()
-        listener = None
+    global _ctx
     _ctx = None
+    print("[Volume Control] Extension deactivated.")
 
 def say():
     global _ctx, nm
     if _ctx:
         curr_vol = _ctx.audio.get_music_volume()
-        _ctx.notifications.show("Volume Control", f"Custom extension triggered! Music volume: {curr_vol}%")
-        print(f"Custom extension shortcut triggered. Volume: {curr_vol}")
+        _ctx.notifications.show("Volume Control", f"Current Volume: {curr_vol}%")
+        print(f"Custom extension shortcut triggered. Volume: {curr_vol}%")

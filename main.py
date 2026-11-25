@@ -90,6 +90,16 @@ class GlobalExtensionShortcutFilter(QObject):
                                 return True
                 except Exception:
                     pass
+        elif event.type() == QEvent.Type.Wheel:
+            try:
+                pos = event.position()
+                delta_y = 1 if event.angleDelta().y() > 0 else (-1 if event.angleDelta().y() < 0 else 0)
+                delta_x = 1 if event.angleDelta().x() > 0 else (-1 if event.angleDelta().x() < 0 else 0)
+                if delta_y != 0 or delta_x != 0:
+                    if hasattr(self.extension_manager, "dispatch_mouse_scroll"):
+                        self.extension_manager.dispatch_mouse_scroll(int(pos.x()), int(pos.y()), int(delta_x), int(delta_y))
+            except Exception:
+                pass
         return super().eventFilter(obj, event)
 
 
@@ -394,11 +404,18 @@ class EditorBackend(QObject):
         self.sync_extensions_to_completion_engine()
         self.extension_manager.extensionsChanged.connect(self.sync_extensions_to_completion_engine)
         if self.folder_path:
-            self.completion_engine.index_workspace(self.folder_path)
+            QTimer.singleShot(1500, lambda: self.completion_engine.index_workspace(self.folder_path))
 
         # Solution 3: Multi-Language Server Protocol (LSP) Manager & Resource Profiler
         self.lsp_manager = LanguageServerManager(self.folder_path)
         self.lsp_manager.completionsReceived.connect(self._on_lsp_completions)
+        self.lsp_manager.symbolsReceived.connect(self._on_lsp_symbols_received)
+
+        # Periodic working set memory trim timer (releases unused RAM to OS every 60s)
+        self._memory_trim_timer = QTimer(self)
+        self._memory_trim_timer.setInterval(60000)
+        self._memory_trim_timer.timeout.connect(self.trim_working_set)
+        self._memory_trim_timer.start()
 
     def sync_extensions_to_completion_engine(self):
         if not hasattr(self, "completion_engine") or not self.completion_engine:
@@ -433,6 +450,10 @@ class EditorBackend(QObject):
                 return
         self.completionsReceived.emit(items)
 
+    def _on_lsp_symbols_received(self, lang, symbols):
+        if hasattr(self, "highlighter") and self.highlighter and symbols:
+            self.highlighter.update_dynamic_symbols(symbols)
+
     def _norm_key(self, key):
         if not key:
             return ""
@@ -459,7 +480,7 @@ class EditorBackend(QObject):
         clean_key = self._norm_key(key)
         if clean_key not in self.backing_docs:
             self.backing_docs[clean_key] = BackingDocument(text)
-        else:
+        elif self.backing_docs[clean_key].text != text:
             self.backing_docs[clean_key].set_text(text)
 
     @Slot(str, result=str)
@@ -660,6 +681,51 @@ class EditorBackend(QObject):
         except Exception:
             pass
 
+    @Slot()
+    @Slot(str)
+    def cleanup_closed_tab(self, file_path=""):
+        """Frees highlighter, document spans, and triggers memory compaction when a tab is closed."""
+        try:
+            import gc
+            norm_path = os.path.normpath(file_path) if file_path else ""
+            if hasattr(self, "tab_highlighters"):
+                dead_keys = []
+                for doc_id, hl in list(self.tab_highlighters.items()):
+                    if hl:
+                        hl_path = os.path.normpath(hl.file_path) if getattr(hl, "file_path", "") else ""
+                        if not hl.document() or (norm_path and hl_path == norm_path):
+                            hl.setDocument(None)
+                            dead_keys.append(doc_id)
+                for doc_id in dead_keys:
+                    self.tab_highlighters.pop(doc_id, None)
+
+            gc.collect(1)
+            if sys.platform == "win32":
+                try:
+                    import ctypes
+                    h = ctypes.windll.kernel32.GetCurrentProcess()
+                    ctypes.windll.kernel32.SetProcessWorkingSetSize(h, ctypes.c_size_t(-1), ctypes.c_size_t(-1))
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    @Slot()
+    def trim_working_set(self):
+        """Releases unreferenced memory pages directly back to Windows OS."""
+        try:
+            import gc
+            gc.collect(1)
+            if sys.platform == "win32":
+                try:
+                    import ctypes
+                    h = ctypes.windll.kernel32.GetCurrentProcess()
+                    ctypes.windll.kernel32.SetProcessWorkingSetSize(h, ctypes.c_size_t(-1), ctypes.c_size_t(-1))
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
     @Slot(int, int, bool)
     def set_line_range_visibility(self, start_line, end_line, is_hidden):
         if not hasattr(self, "text_document") or not self.text_document:
@@ -725,8 +791,134 @@ class EditorBackend(QObject):
         if self.sec_highlighter:
             self.sec_highlighter.set_language_for_file(file_path)
 
+    def apply_window_glass_mode(self, enabled: bool):
+        """Enables/disables Windows Desktop Visible glass with Glossiness = 0.7."""
+        if sys.platform != "win32" or not hasattr(self, "_main_hwnd") or not self._main_hwnd:
+            return
+        if not enabled:
+            try:
+                import ctypes
+                class ACCENT_POLICY(ctypes.Structure):
+                    _fields_ = [
+                        ("AccentState", ctypes.c_int),
+                        ("AccentFlags", ctypes.c_int),
+                        ("GradientColor", ctypes.c_int),
+                        ("AnimationId", ctypes.c_int),
+                    ]
+                class WINDOWCOMPOSITIONATTRIBDATA(ctypes.Structure):
+                    _fields_ = [
+                        ("Attribute", ctypes.c_int),
+                        ("Data", ctypes.c_void_p),
+                        ("SizeOfData", ctypes.c_size_t),
+                    ]
+                policy = ACCENT_POLICY()
+                policy.AccentState = 0
+                policy.AccentFlags = 0
+                policy.GradientColor = 0
+                data = WINDOWCOMPOSITIONATTRIBDATA()
+                data.Attribute = 19
+                data.Data = ctypes.cast(ctypes.pointer(policy), ctypes.c_void_p)
+                data.SizeOfData = ctypes.sizeof(policy)
+                ctypes.windll.user32.SetWindowCompositionAttribute(self._main_hwnd, ctypes.byref(data))
+                DWMWA_SYSTEMBACKDROP_TYPE = 38
+                backdrop = ctypes.c_int(1)
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                    self._main_hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ctypes.byref(backdrop), ctypes.sizeof(backdrop)
+                )
+            except Exception:
+                pass
+            return
+
+        try:
+            import ctypes
+            class MARGINS(ctypes.Structure):
+                _fields_ = [
+                    ("cxLeftWidth", ctypes.c_int),
+                    ("cxRightWidth", ctypes.c_int),
+                    ("cyTopHeight", ctypes.c_int),
+                    ("cyBottomHeight", ctypes.c_int)
+                ]
+            margins = MARGINS(1, 1, 1, 1)
+            ctypes.windll.dwmapi.DwmExtendFrameIntoClientArea(self._main_hwnd, ctypes.byref(margins))
+
+            DWMWA_USE_IMMERSIVE_DARK_MODE = 20
+            dark = ctypes.c_int(1)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                self._main_hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ctypes.byref(dark), ctypes.sizeof(dark)
+            )
+            self.set_glass_blur(0.46)
+        except Exception as e:
+            print("[GlassMode] Exception updating window glass mode:", e)
+
+    @Slot(float)
+    def set_glass_blur(self, blur_level: float):
+        """Dynamically adjusts the Windows DWM blur intensity and accent state."""
+        if sys.platform != "win32" or not hasattr(self, "_main_hwnd") or not self._main_hwnd:
+            return
+        try:
+            import ctypes
+            class ACCENT_POLICY(ctypes.Structure):
+                _fields_ = [
+                    ("AccentState", ctypes.c_int),
+                    ("AccentFlags", ctypes.c_int),
+                    ("GradientColor", ctypes.c_int),
+                    ("AnimationId", ctypes.c_int),
+                ]
+            class WINDOWCOMPOSITIONATTRIBDATA(ctypes.Structure):
+                _fields_ = [
+                    ("Attribute", ctypes.c_int),
+                    ("Data", ctypes.c_void_p),
+                    ("SizeOfData", ctypes.c_size_t),
+                ]
+
+            blur_clamped = max(0.0, min(1.0, float(blur_level)))
+            policy = ACCENT_POLICY()
+            policy.AccentFlags = 2
+
+            if blur_clamped < 0.15:
+                # Clear transparent glass, minimal blur
+                policy.AccentState = 2  # ACCENT_ENABLE_TRANSPARENTGRADIENT
+                alpha = int(blur_clamped * 100)
+                policy.GradientColor = int((alpha << 24) | 0x141722)
+            elif blur_clamped < 0.45:
+                # DWM Standard Aero Blur
+                policy.AccentState = 3  # ACCENT_ENABLE_BLURBEHIND
+                alpha = int(blur_clamped * 140)
+                policy.GradientColor = int((alpha << 24) | 0x141722)
+            else:
+                # Windows 11 Acrylic Blur
+                policy.AccentState = 4  # ACCENT_ENABLE_ACRYLICBLURBEHIND
+                alpha = int(0x18 + (blur_clamped * 0x60))
+                policy.GradientColor = int((alpha << 24) | 0x141722)
+
+            data = WINDOWCOMPOSITIONATTRIBDATA()
+            data.Attribute = 19  # WCA_ACCENT_POLICY
+            data.Data = ctypes.cast(ctypes.pointer(policy), ctypes.c_void_p)
+            data.SizeOfData = ctypes.sizeof(policy)
+            ctypes.windll.user32.SetWindowCompositionAttribute(self._main_hwnd, ctypes.byref(data))
+
+            # Also sync DWMWA_SYSTEMBACKDROP_TYPE
+            try:
+                DWMWA_SYSTEMBACKDROP_TYPE = 38
+                if blur_clamped < 0.2:
+                    backdrop_val = 1
+                elif blur_clamped < 0.5:
+                    backdrop_val = 4  # Tabbed / Mica Alt
+                else:
+                    backdrop_val = 3  # Acrylic
+                backdrop = ctypes.c_int(backdrop_val)
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                    self._main_hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ctypes.byref(backdrop), ctypes.sizeof(backdrop)
+                )
+            except Exception:
+                pass
+        except Exception as e:
+            print("[GlassMode] Error setting glass blur:", e)
+
     @Slot(str)
     def set_theme(self, theme_name):
+        is_glass = (theme_name.lower() == "glass")
+        self.apply_window_glass_mode(is_glass)
         if self.highlighter:
             self.highlighter.set_theme(theme_name.lower())
         if hasattr(self, "sec_highlighter") and self.sec_highlighter:
@@ -854,6 +1046,13 @@ class EditorBackend(QObject):
             ext = os.path.splitext(filepath)[1].lower().lstrip(".")
             self.lsp_manager.set_active_language(ext)
             self.lsp_manager.notify_did_open(filepath, ext, current_text)
+        if hasattr(self, "highlighter") and self.highlighter and hasattr(self, "completer") and self.completer:
+            try:
+                syms = self.completer.get_file_symbols(filepath, current_text)
+                if syms:
+                    self.highlighter.update_dynamic_symbols(syms)
+            except Exception:
+                pass
 
     @Slot(str, str)
     def notify_change(self, filepath, full_text):
@@ -863,6 +1062,13 @@ class EditorBackend(QObject):
             self.lsp_manager.notify_did_change(filepath, ext, full_text, self.doc_version)
         if hasattr(self, "extension_manager") and self.extension_manager:
             self.extension_manager.notify_editor_change(filepath, full_text)
+        if hasattr(self, "completion_engine") and self.completion_engine and filepath and full_text:
+            try:
+                syms = self.completion_engine.get_file_symbols(filepath, full_text)
+                if hasattr(self, "highlighter") and self.highlighter and syms:
+                    self.highlighter.update_dynamic_symbols(syms)
+            except Exception:
+                pass
 
 
     def get_editor_context_for_extensions(self):
@@ -897,7 +1103,7 @@ class EditorBackend(QObject):
                 cur_line = lines[line]
                 col = min(character, len(cur_line))
                 prefix_chunk = cur_line[:col]
-                m_dot = re.search(r'([a-zA-Z_][a-zA-Z0-9_]*)\.([a-zA-Z0-9_]*)$', prefix_chunk)
+                m_dot = re.search(r'([a-zA-Z_][a-zA-Z0-9_\.]*)\.([a-zA-Z0-9_]*)$', prefix_chunk)
                 if m_dot:
                     target_obj = m_dot.group(1)
                     prefix = m_dot.group(2)
@@ -908,8 +1114,16 @@ class EditorBackend(QObject):
 
         # 1. Universal Multi-Language Project Symbol Engine (Instant for Godot, Rust, C#, Python, etc.)
         if hasattr(self, "completion_engine") and self.completion_engine:
+            def _on_async_indexed():
+                updated = self.completion_engine.get_completions(
+                    filepath, line, character, target_obj, prefix, current_text, eff_lang
+                )
+                if updated:
+                    self.completionsReceived.emit(updated)
+
             engine_suggestions = self.completion_engine.get_completions(
-                filepath, line, character, target_obj, prefix, current_text, eff_lang
+                filepath, line, character, target_obj, prefix, current_text, eff_lang,
+                on_update=_on_async_indexed
             )
             if engine_suggestions:
                 self.completionsReceived.emit(engine_suggestions)
@@ -1550,6 +1764,7 @@ class EditorBackend(QObject):
                         "filePath": file_path or "",
                         "line": cur_line,
                         "column": cur_col,
+                        "length": 1,
                         "message": f"Unmatched '{c}'",
                         "severity": "error",
                         "source": "Syntax Linter"
@@ -1562,11 +1777,98 @@ class EditorBackend(QObject):
                 "filePath": file_path or "",
                 "line": unclosed_line,
                 "column": unclosed_col,
+                "length": 1,
                 "message": f"Unclosed '{unclosed_char}'",
                 "severity": "error",
                 "source": "Syntax Linter"
             })
 
+        return problems
+
+    def _scan_csharp_diagnostics(self, source_code: str, base_name: str, file_path: str) -> list:
+        problems = []
+        if not source_code:
+            return problems
+
+        lines = source_code.splitlines()
+
+        dup_kw_pattern = re.compile(
+            r'\b(using|public|private|protected|internal|static|class|struct|interface|void|int|float|double|string|bool|var|override|virtual|abstract|sealed|async|await)\s+(\1)\b'
+        )
+        html_tag_pattern = re.compile(r'</([A-Za-z0-9_]+)>')
+        trailing_dot_pattern = re.compile(r'([A-Za-z0-9_>\]\)]+)\s*(\.)\s*(?:[;\r\n\)\}])')
+        using_missing_semi = re.compile(r'^[ \t]*using\s+(?:static\s+)?[A-Za-z0-9_.]+(?<!;)\s*$')
+
+        for line_idx, line in enumerate(lines):
+            line_num = line_idx + 1
+            stripped = line.strip()
+            if stripped.startswith("//"):
+                continue
+
+            clean_line = re.sub(r'"(?:\\.|[^"\\])*"', lambda m: " " * len(m.group(0)), line)
+            if "//" in clean_line:
+                clean_line = clean_line[:clean_line.index("//")]
+
+            # Duplicate keyword detection
+            for m in dup_kw_pattern.finditer(clean_line):
+                dup_word = m.group(2)
+                start_col = m.start(2) + 1
+                problems.append({
+                    "file": base_name,
+                    "filePath": file_path or "",
+                    "line": line_num,
+                    "column": start_col,
+                    "length": len(dup_word),
+                    "message": f"Syntax error: duplicate '{dup_word}' keyword",
+                    "severity": "error",
+                    "source": "C# Compiler"
+                })
+
+            # Unexpected HTML/XML tags in C#
+            for m in html_tag_pattern.finditer(clean_line):
+                tag_name = m.group(1)
+                start_col = m.start(0) + 1
+                problems.append({
+                    "file": base_name,
+                    "filePath": file_path or "",
+                    "line": line_num,
+                    "column": start_col,
+                    "length": len(m.group(0)),
+                    "message": f"Syntax error: unexpected XML/HTML closing tag '</{tag_name}>' in C# code",
+                    "severity": "error",
+                    "source": "C# Compiler"
+                })
+
+            # Trailing dot
+            for m in trailing_dot_pattern.finditer(clean_line):
+                dot_col = m.start(2) + 1
+                problems.append({
+                    "file": base_name,
+                    "filePath": file_path or "",
+                    "line": line_num,
+                    "column": dot_col,
+                    "length": 1,
+                    "message": "Identifier expected after '.'",
+                    "severity": "error",
+                    "source": "C# Compiler"
+                })
+
+            # Missing semicolon on using statement
+            if using_missing_semi.match(clean_line):
+                col_end = len(clean_line.rstrip()) + 1
+                problems.append({
+                    "file": base_name,
+                    "filePath": file_path or "",
+                    "line": line_num,
+                    "column": col_end,
+                    "length": 1,
+                    "message": "';' expected",
+                    "severity": "error",
+                    "source": "C# Compiler"
+                })
+
+        bracket_problems = self._scan_bracket_problems(source_code, base_name, file_path)
+        problems.extend(bracket_problems)
         return problems
 
     @Slot(str, str, str, result=list)
@@ -1797,7 +2099,11 @@ class EditorBackend(QObject):
             if not node_checked or len(problems) == 0:
                 problems.extend(self._scan_bracket_problems(source_code, base_name, file_path))
 
-        # 6. General Braces Mismatch Check for other languages (QML, CSS, Rust, Go, Java, etc.)
+        # 6. C# Syntax & Structural Diagnostics (.cs, .csx)
+        elif lang in ("csharp", "cs") or ext in ("cs", "csx"):
+            problems.extend(self._scan_csharp_diagnostics(source_code, base_name, file_path))
+
+        # 7. General Braces Mismatch Check for other languages (QML, CSS, Rust, Go, Java, etc.)
         else:
             problems.extend(self._scan_bracket_problems(source_code, base_name, file_path))
 
@@ -2100,9 +2406,44 @@ class EditorBackend(QObject):
         if not symbol or symbol.isdigit():
             return {"found": False}
 
-        ext = os.path.splitext(file_path)[1].lower() if file_path else ""
+        # Extract full dotted chain (e.g. os.path.isdir, json.load, ctx.audio.get_music_volume, mouse.Listener)
+        chain_start = start
+        while chain_start > 0 and (target_line[chain_start - 1].isalnum() or target_line[chain_start - 1] in ('_', '.')):
+            chain_start -= 1
+        chain_end = end
+        while chain_end < len(target_line) and (target_line[chain_end].isalnum() or target_line[chain_end] in ('_', '.')):
+            chain_end += 1
+        full_expr = target_line[chain_start:chain_end].strip().strip('.')
 
-        # 1. Python AST & Docstring lookup with parameter extraction
+        ext = os.path.splitext(file_path)[1].lower() if file_path else ""
+        lang = ext.lstrip(".")
+
+        # Tier 1: Query Language Server Protocol (LSP) Engine
+        if hasattr(self, "lsp_manager") and self.lsp_manager:
+            try:
+                lsp_info = self.lsp_manager.request_hover(file_path, lang, line - 1, col, timeout_sec=0.15)
+                if lsp_info and lsp_info.get("found"):
+                    return lsp_info
+            except Exception:
+                pass
+
+        # Tier 2: Query Project Symbol Indexer & Dynamic Assembly / XML Documentation
+        if hasattr(self, "completion_engine") and self.completion_engine:
+            try:
+                sym_info = self.completion_engine.get_symbol_info(symbol, file_path, source_code, lang)
+                if sym_info:
+                    return {
+                        "found": True,
+                        "symbol": symbol,
+                        "title": sym_info["title"],
+                        "doc": sym_info.get("doc", ""),
+                        "kind": sym_info.get("kind", "method"),
+                        "args": sym_info.get("args", [])
+                    }
+            except Exception:
+                pass
+
+        # 1. Python AST & Docstring lookup in CURRENT FILE
         if ext in (".py", ".pyw") or "def " in source_code or "class " in source_code:
             try:
                 import ast
@@ -2110,10 +2451,11 @@ class EditorBackend(QObject):
                 for node in ast.walk(tree):
                     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == symbol:
                         args = []
+                        pos_args = getattr(node.args, "posonlyargs", []) + node.args.args
                         num_defaults = len(node.args.defaults)
-                        num_args = len(node.args.args)
+                        num_args = len(pos_args)
                         defaults_start = num_args - num_defaults
-                        for i, a in enumerate(node.args.args):
+                        for i, a in enumerate(pos_args):
                             arg_str = a.arg
                             if a.annotation:
                                 try:
@@ -2127,6 +2469,41 @@ class EditorBackend(QObject):
                                 except Exception:
                                     pass
                             args.append(arg_str)
+
+                        if node.args.vararg:
+                            va_str = f"*{node.args.vararg.arg}"
+                            if node.args.vararg.annotation:
+                                try:
+                                    va_str += f": {ast.unparse(node.args.vararg.annotation)}"
+                                except Exception:
+                                    pass
+                            args.append(va_str)
+
+                        if node.args.kwonlyargs:
+                            for idx, kwa in enumerate(node.args.kwonlyargs):
+                                kwa_str = kwa.arg
+                                if kwa.annotation:
+                                    try:
+                                        kwa_str += f": {ast.unparse(kwa.annotation)}"
+                                    except Exception:
+                                        pass
+                                if idx < len(node.args.kw_defaults) and node.args.kw_defaults[idx]:
+                                    try:
+                                        default_val = ast.unparse(node.args.kw_defaults[idx])
+                                        kwa_str += f" = {default_val}"
+                                    except Exception:
+                                        pass
+                                args.append(kwa_str)
+
+                        if node.args.kwarg:
+                            ka_str = f"**{node.args.kwarg.arg}"
+                            if node.args.kwarg.annotation:
+                                try:
+                                    ka_str += f": {ast.unparse(node.args.kwarg.annotation)}"
+                                except Exception:
+                                    pass
+                            args.append(ka_str)
+
                         ret_ann = ""
                         if node.returns:
                             try:
@@ -2141,7 +2518,8 @@ class EditorBackend(QObject):
                             "symbol": symbol,
                             "title": sig,
                             "doc": doc,
-                            "kind": "function"
+                            "kind": "function",
+                            "args": args
                         }
                     elif isinstance(node, ast.ClassDef) and node.name == symbol:
                         bases = [b.id for b in node.bases if isinstance(b, ast.Name)]
@@ -2152,88 +2530,436 @@ class EditorBackend(QObject):
                             "symbol": symbol,
                             "title": sig,
                             "doc": doc,
-                            "kind": "class"
+                            "kind": "class",
+                            "args": []
                         }
             except Exception:
                 pass
 
-        # 2. ExtensionSDK methods lookup
-        sdk_methods = {
-            "show": ("ctx.notifications.show(title: str, message: str, level=\"info\", duration_ms=5000, sound=\"\", actions=None)", "Displays a floating notification in DGX Studio."),
-            "register": ("ctx.shortcuts.register(shortcut: str, callback: Callable, title: str = \"\")", "Registers a global keyboard shortcut with Studio."),
-            "get_music_volume": ("ctx.audio.get_music_volume() -> int", "Returns current audio player volume (0-100)."),
-            "set_music_volume": ("ctx.audio.set_music_volume(volume: int) -> bool", "Sets music player volume (0-100)."),
-            "play_sound": ("ctx.audio.play_sound(path: str, volume: float = 1.0)", "Plays an audio file through Studio's audio engine."),
-            "add_widget": ("ctx.ui.add_widget(component: UIComponent) -> str", "Creates a floating widget window in Studio."),
-            "add_tab": ("ctx.ui.add_tab(title: str, component: UIComponent) -> str", "Opens a custom extension tab in EditorArea."),
-            "show_popup": ("ctx.ui.show_popup(title: str, component: UIComponent)", "Displays a modal or dialog popup."),
-            "emit": ("ctx.particles.emit(x: int, y: int, count: int = 15)", "Emits visual particles at screen coordinates."),
-            "activate": ("def activate(ctx: DGXExtensionContext)", "Extension entrypoint called when DGX Studio loads the extension.")
-        }
-        if symbol in sdk_methods:
-            sig, doc = sdk_methods[symbol]
-            return {
-                "found": True,
-                "symbol": symbol,
-                "title": sig,
-                "doc": doc,
-                "kind": "function"
-            }
+        # 2. ExtensionSDK methods & classes lookup
+        try:
+            import ExtensionSDK, inspect
+            # Match by method on any engine
+            for attr in dir(ExtensionSDK):
+                cls = getattr(ExtensionSDK, attr)
+                if inspect.isclass(cls) and hasattr(cls, symbol):
+                    method = getattr(cls, symbol)
+                    if callable(method):
+                        try:
+                            sig_obj = inspect.signature(method)
+                            params = [str(p) for name, p in sig_obj.parameters.items() if name != 'self']
+                            ret_str = f" -> {sig_obj.return_annotation.__name__ if hasattr(sig_obj.return_annotation, '__name__') else str(sig_obj.return_annotation)}" if sig_obj.return_annotation != inspect.Signature.empty else ""
+                            call_prefix = f"ctx.{attr.lower().replace('engine', '')}.{symbol}" if "Engine" in attr else f"{symbol}"
+                            return {
+                                "found": True,
+                                "symbol": symbol,
+                                "title": f"def {symbol}({', '.join(params)}){ret_str}",
+                                "doc": inspect.getdoc(method) or f"ExtensionSDK API method {call_prefix}.",
+                                "kind": "function",
+                                "args": params
+                            }
+                        except Exception:
+                            pass
+        except Exception:
+            pass
 
-        # 2. General regex lookup for function / class / variable definitions
-        func_match = re.search(rf'(?:def|function|fn|func|public|private|protected|static|\s)\s+{re.escape(symbol)}\s*\(([^)]*)\)', source_code)
-        if func_match:
-            sig = f"{symbol}({func_match.group(1).strip()})"
+        # 3. Imported modules in source_code (e.g. os.path.isdir, json.load, mouse.Listener)
+        try:
+            import ast, importlib, inspect
+            tree = ast.parse(source_code)
+            imports = {}
+            var_types = {}
+            for n in ast.walk(tree):
+                if isinstance(n, ast.Import):
+                    for alias in n.names:
+                        imports[alias.asname or alias.name] = alias.name
+                elif isinstance(n, ast.ImportFrom) and n.module:
+                    for alias in n.names:
+                        imports[alias.asname or alias.name] = f"{n.module}.{alias.name}"
+                elif isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name) and isinstance(n.value, ast.Call):
+                    if isinstance(n.value.func, ast.Name):
+                        var_types[n.targets[0].id] = n.value.func.id
+                    elif isinstance(n.value.func, ast.Attribute) and isinstance(n.value.func.value, ast.Name):
+                        var_types[n.targets[0].id] = f"{n.value.func.value.id}.{n.value.func.attr}"
+
+            parts = full_expr.split('.') if full_expr else [symbol]
+            base_id = parts[0]
+            # If variable of known type, replace base with class
+            if base_id in var_types and len(parts) > 1:
+                base_id = var_types[base_id]
+
+            target_import = imports.get(base_id)
+            if target_import or base_id in sys.modules:
+                mod_name = target_import or base_id
+                remaining = parts[1:]
+                try:
+                    mod = importlib.import_module(mod_name)
+                    target_obj = mod
+                    for r in remaining:
+                        target_obj = getattr(target_obj, r)
+                    if callable(target_obj):
+                        try:
+                            sig = inspect.signature(target_obj)
+                            params = [str(p) for name, p in sig.parameters.items() if name != 'self']
+                            ret_ann = f" -> {sig.return_annotation.__name__ if hasattr(sig.return_annotation, '__name__') else str(sig.return_annotation)}" if sig.return_annotation != inspect.Signature.empty else ""
+                            doc_str = inspect.getdoc(target_obj) or ""
+                            # Trim docstring to first paragraph if very long
+                            if doc_str and "\n\n" in doc_str:
+                                first_para = doc_str.split("\n\n")[0].strip()
+                            else:
+                                first_para = doc_str
+                            return {
+                                "found": True,
+                                "symbol": symbol,
+                                "title": f"{full_expr}({', '.join(params)}){ret_ann}",
+                                "doc": first_para,
+                                "kind": "function",
+                                "args": params
+                            }
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+        # 4. Built-in functions & classes (open, print, len, range, enumerate, zip, etc.)
+        try:
+            import inspect, builtins
+            if hasattr(builtins, symbol):
+                obj = getattr(builtins, symbol)
+                if callable(obj):
+                    try:
+                        sig_obj = inspect.signature(obj)
+                        params = [str(p) for name, p in sig_obj.parameters.items() if name != 'self']
+                        doc_str = inspect.getdoc(obj) or f"Built-in function {symbol}."
+                        first_para = doc_str.split("\n\n")[0].strip() if "\n\n" in doc_str else doc_str
+                        return {
+                            "found": True,
+                            "symbol": symbol,
+                            "title": f"built-in {symbol}{sig_obj}",
+                            "doc": first_para,
+                            "kind": "function",
+                            "args": params
+                        }
+                    except (ValueError, TypeError):
+                        common_builtin_signatures = {
+                            "min": ("min(*args, key=None, default=None)", ["*args", "key=None", "default=None"], "Return the smallest item in an iterable or the smallest of two or more arguments."),
+                            "max": ("max(*args, key=None, default=None)", ["*args", "key=None", "default=None"], "Return the largest item in an iterable or the largest of two or more arguments."),
+                            "abs": ("abs(x) -> number", ["x"], "Return the absolute value of the argument."),
+                            "round": ("round(number, ndigits=None)", ["number", "ndigits=None"], "Round a number to a given precision in decimal digits."),
+                            "sum": ("sum(iterable, /, start=0)", ["iterable", "start=0"], "Return the sum of a 'start' value (default: 0) plus an iterable of numbers."),
+                            "pow": ("pow(base, exp, mod=None)", ["base", "exp", "mod=None"], "Equivalent to base**exp with 2 arguments or (base**exp) % mod with 3 arguments."),
+                            "divmod": ("divmod(a, b)", ["a", "b"], "Return the tuple (x//y, x%y)."),
+                            "isinstance": ("isinstance(object, classinfo) -> bool", ["object", "classinfo"], "Return whether an object is an instance of a class or of a subclass thereof."),
+                            "issubclass": ("issubclass(class, classinfo) -> bool", ["class", "classinfo"], "Return whether 'class' is derived from another class or is the same class."),
+                            "hasattr": ("hasattr(obj, name: str) -> bool", ["obj", "name: str"], "Return whether the object has an attribute with the given name."),
+                            "getattr": ("getattr(object, name: str, default=...) -> Any", ["object", "name: str", "default=None"], "Get a named attribute from an object."),
+                            "setattr": ("setattr(object, name: str, value: Any)", ["object", "name: str", "value"], "Sets the named attribute on the given object with the specified value."),
+                            "delattr": ("delattr(object, name: str)", ["object", "name: str"], "Deletes the named attribute from the given object."),
+                            "callable": ("callable(obj) -> bool", ["obj"], "Return whether the object is callable (i.e., some kind of function)."),
+                            "iter": ("iter(iterable) or iter(callable, sentinel)", ["iterable"], "Get an iterator from an object."),
+                            "next": ("next(iterator, default=None)", ["iterator", "default=None"], "Return the next item from the iterator."),
+                            "input": ("input(prompt: str = '') -> str", ["prompt: str = ''"], "Read a string from standard input.")
+                        }
+                        if symbol in common_builtin_signatures:
+                            entry = common_builtin_signatures[symbol]
+                            return {
+                                "found": True,
+                                "symbol": symbol,
+                                "title": f"built-in {entry[0]}",
+                                "doc": entry[2],
+                                "kind": "function",
+                                "args": entry[1]
+                            }
+        except Exception:
+            pass
+
+        # 5. Workspace Python files lookup (search other files in project)
+        if self.folder_path and os.path.isdir(self.folder_path):
+            try:
+                import ast
+                ws_root = self.folder_path
+                for root_dir, dirs, files in os.walk(ws_root):
+                    # Skip common heavy dirs
+                    dirs[:] = [d for d in dirs if d not in (".git", ".venv", "__pycache__", "node_modules", ".pytest_cache")]
+                    for f in files:
+                        if f.endswith(".py") and (not file_path or os.path.normpath(os.path.join(root_dir, f)) != os.path.normpath(file_path)):
+                            cand_path = os.path.join(root_dir, f)
+                            try:
+                                with open(cand_path, "r", encoding="utf-8", errors="ignore") as src_f:
+                                    other_code = src_f.read()
+                                if f"def {symbol}" in other_code or f"class {symbol}" in other_code:
+                                    otree = ast.parse(other_code)
+                                    for onode in ast.walk(otree):
+                                        if isinstance(onode, (ast.FunctionDef, ast.AsyncFunctionDef)) and onode.name == symbol:
+                                            pos_args = getattr(onode.args, "posonlyargs", []) + onode.args.args
+                                            num_defaults = len(onode.args.defaults)
+                                            num_args = len(pos_args)
+                                            defaults_start = num_args - num_defaults
+                                            w_args = []
+                                            for i, a in enumerate(pos_args):
+                                                if a.arg == "self":
+                                                    continue
+                                                arg_str = a.arg
+                                                if a.annotation:
+                                                    try: arg_str += f": {ast.unparse(a.annotation)}"
+                                                    except Exception: pass
+                                                if i >= defaults_start:
+                                                    try: arg_str += f" = {ast.unparse(onode.args.defaults[i - defaults_start])}"
+                                                    except Exception: pass
+                                                w_args.append(arg_str)
+                                            doc = ast.get_docstring(onode) or f"Function defined in {f}"
+                                            return {
+                                                "found": True,
+                                                "symbol": symbol,
+                                                "title": f"def {symbol}({', '.join(w_args)})",
+                                                "doc": doc,
+                                                "kind": "function",
+                                                "args": w_args
+                                            }
+                                        elif isinstance(onode, ast.ClassDef) and onode.name == symbol:
+                                            doc = ast.get_docstring(onode) or f"Class defined in {f}"
+                                            return {
+                                                "found": True,
+                                                "symbol": symbol,
+                                                "title": f"class {symbol}",
+                                                "doc": doc,
+                                                "kind": "class",
+                                                "args": []
+                                            }
+                            except Exception:
+                                pass
+            except Exception:
+                pass
+
+        # 4. Multi-language AST/Regex lookup for real symbol definitions (Python, C#, TS, JS, Rust, Go, C++, etc.)
+        def _get_balanced_params(text, start_paren_idx):
+            depth = 0
+            in_string = False
+            quote = ''
+            for i in range(start_paren_idx, len(text)):
+                c = text[i]
+                if c in ('"', "'", '`'):
+                    if not in_string:
+                        in_string = True
+                        quote = c
+                    elif quote == c and text[i - 1] != '\\':
+                        in_string = False
+                elif not in_string:
+                    if c == '(':
+                        depth += 1
+                    elif c == ')':
+                        depth -= 1
+                        if depth == 0:
+                            return text[start_paren_idx + 1:i], i
+            return None, -1
+
+        def _split_param_list(raw_params):
+            if not raw_params or not raw_params.strip():
+                return []
+            items = []
+            curr = []
+            depth = 0
+            for c in raw_params:
+                if c in '(<[{':
+                    depth += 1
+                    curr.append(c)
+                elif c in ')>]}':
+                    depth -= 1
+                    curr.append(c)
+                elif c == ',' and depth == 0:
+                    p = ''.join(curr).strip()
+                    if p:
+                        items.append(p)
+                    curr = []
+                else:
+                    curr.append(c)
+            last = ''.join(curr).strip()
+            if last:
+                items.append(last)
+            return items
+
+        def _looks_like_param_list(raw_params):
+            raw_params = raw_params.strip()
+            if not raw_params:
+                return True
+            items = _split_param_list(raw_params)
+            for it in items:
+                it_clean = it.split('=')[0].strip()
+                tokens = it_clean.split()
+                if not tokens:
+                    return False
+                if "(" in it_clean and ")" in it_clean and not any(k in it_clean for k in ("Action", "Func", "delegate", "void")):
+                    return False
+            return True
+
+        def _find_symbol_def(sym, code_text):
+            # A. Python def / async def
+            for m in re.finditer(rf'(?m)^[ \t]*(?:async\s+)?def\s+{re.escape(sym)}\s*\(', code_text):
+                params, _ = _get_balanced_params(code_text, m.end() - 1)
+                if params is not None and _looks_like_param_list(params):
+                    clean_params = _split_param_list(params)
+                    filtered = [p for p in clean_params if p not in ('self', 'cls') and not p.startswith(('self:', 'cls:'))]
+                    return {
+                        "title": f"def {sym}({', '.join(filtered)})",
+                        "args": filtered,
+                        "kind": "function"
+                    }
+
+            # B. JS / TS / Rust / Go / Kotlin / Swift function declarations
+            fn_keyword_pat = rf'(?m)^[ \t]*(?:(?:export(?:\s+default)?|public|private|protected|async|static|inline)\s+)*(?:function|fn|func|fun)\s+{re.escape(sym)}\s*\('
+            for m in re.finditer(fn_keyword_pat, code_text):
+                params, _ = _get_balanced_params(code_text, m.end() - 1)
+                if params is not None and _looks_like_param_list(params):
+                    return {
+                        "title": f"{sym}({params.strip()})",
+                        "args": _split_param_list(params),
+                        "kind": "function"
+                    }
+
+            # C. C# / C++ / Java / TypeScript method definition or constructor
+            method_pat = rf'(?m)^[ \t]*(?:(?:public|private|protected|internal|static|virtual|override|abstract|async|sealed|extern|inline|constexpr)\s+)+([A-Za-z0-9_<>\[\]]+)\s+{re.escape(sym)}\s*\('
+            for m in re.finditer(method_pat, code_text):
+                ret_type = m.group(1).strip()
+                if ret_type in ('if', 'while', 'for', 'switch', 'catch', 'return', 'throw', 'new'):
+                    continue
+                params, end_idx = _get_balanced_params(code_text, m.end() - 1)
+                if params is not None and _looks_like_param_list(params):
+                    rest = code_text[end_idx + 1:end_idx + 60].strip()
+                    if not rest or rest[0] in ('{', '=', ';', ':', '\r', '\n') or rest.startswith('where'):
+                        return {
+                            "title": m.group(0).strip()[:-1] + f"({params.strip()})",
+                            "args": _split_param_list(params),
+                            "kind": "method"
+                        }
+
+            # C2. Method with explicit return type without access modifier
+            ret_pat = rf'(?m)^[ \t]*(void|int|float|double|bool|string|long|short|char|auto|var|[A-Z][A-Za-z0-9_<>\[\]]*)\s+{re.escape(sym)}\s*\('
+            for m in re.finditer(ret_pat, code_text):
+                ret_type = m.group(1).strip()
+                if ret_type in ('if', 'while', 'for', 'switch', 'catch', 'return', 'throw', 'new'):
+                    continue
+                params, end_idx = _get_balanced_params(code_text, m.end() - 1)
+                if params is not None and _looks_like_param_list(params):
+                    rest = code_text[end_idx + 1:end_idx + 60].strip()
+                    if not rest or rest[0] in ('{', '=', ';', ':', '\r', '\n') or rest.startswith('where'):
+                        return {
+                            "title": m.group(0).strip()[:-1] + f"({params.strip()})",
+                            "args": _split_param_list(params),
+                            "kind": "method"
+                        }
+
+            # D. Class / Struct / Interface / Enum definition
+            type_pat = rf'(?m)^[ \t]*(?:(?:export|public|private|protected|internal|abstract|sealed|static)\s+)*(?:class|struct|interface|enum|type)\s+{re.escape(sym)}\b'
+            m_type = re.search(type_pat, code_text)
+            if m_type:
+                return {
+                    "title": f"type {sym}",
+                    "args": [],
+                    "kind": "class"
+                }
+
+            return None
+
+        # Search current file first
+        def_info = _find_symbol_def(symbol, source_code)
+        if def_info:
             return {
                 "found": True,
                 "symbol": symbol,
-                "title": sig,
+                "title": def_info["title"],
                 "doc": f"Definition found in {os.path.basename(file_path) if file_path else 'current file'}",
-                "kind": "function"
+                "kind": def_info["kind"],
+                "args": def_info["args"]
             }
 
-        class_match = re.search(rf'(?:class|struct|interface|type)\s+{re.escape(symbol)}', source_code)
-        if class_match:
+        # Search other workspace files (C#, TS, JS, C++, Go, Rust, etc.)
+        search_root = self.folder_path if (self.folder_path and os.path.isdir(self.folder_path)) else (os.path.dirname(file_path) if file_path and os.path.isdir(os.path.dirname(file_path)) else None)
+        if search_root:
+            try:
+                target_ext = os.path.splitext(file_path)[1].lower() if file_path else ""
+                code_exts = {target_ext} if target_ext else {".cs", ".ts", ".js", ".py", ".cpp", ".rs", ".go"}
+                code_exts.update([".cs", ".ts", ".js", ".py", ".cpp", ".rs", ".go"])
+                file_count = 0
+                for r_dir, dirs, files in os.walk(search_root):
+                    dirs[:] = [d for d in dirs if d not in (".git", ".vs", "obj", "bin", "Library", "Temp", "node_modules", ".venv", "__pycache__")]
+                    for fn in files:
+                        ext = os.path.splitext(fn)[1].lower()
+                        if ext in code_exts:
+                            cand_p = os.path.join(r_dir, fn)
+                            if file_path and os.path.normpath(cand_p) == os.path.normpath(file_path):
+                                continue
+                            file_count += 1
+                            if file_count > 250:
+                                break
+                            try:
+                                with open(cand_p, "r", encoding="utf-8", errors="ignore") as f_cand:
+                                    c_text = f_cand.read()
+                                if symbol in c_text:
+                                    other_def = _find_symbol_def(symbol, c_text)
+                                    if other_def:
+                                        return {
+                                            "found": True,
+                                            "symbol": symbol,
+                                            "title": other_def["title"],
+                                            "doc": f"Definition found in {fn}",
+                                            "kind": other_def["kind"],
+                                            "args": other_def["args"]
+                                        }
+                            except Exception:
+                                pass
+                    if file_count > 250:
+                        break
+            except Exception:
+                pass
+
+        # If symbol is being called at a call site (followed by '(' or '<T>('), report call signature without fabricating arguments
+        if re.search(rf'\b{re.escape(symbol)}(?:<[^>]+>)?\s*\(', source_code):
             return {
                 "found": True,
                 "symbol": symbol,
-                "title": f"type {symbol}",
-                "doc": f"Type definition in {os.path.basename(file_path) if file_path else 'current file'}",
-                "kind": "class"
+                "title": f"{symbol}(...)",
+                "doc": f"Call to '{symbol}'",
+                "kind": "function",
+                "args": []
             }
 
-        # 3. Built-in keyword explanation fallback
+        # 5. Built-in keyword explanation fallback
         python_builtins = {
-            "len": ("len(s)", "Return the number of items in a container."),
-            "print": ("print(*objects, sep=' ', end='\\n')", "Prints values to a stream, or to sys.stdout by default."),
-            "range": ("range(stop) or range(start, stop[, step])", "Return an object that produces a sequence of integers."),
-            "import": ("import module", "Imports modules into the current namespace."),
-            "from": ("from module import name", "Imports specific attributes from a module."),
-            "return": ("return [value]", "Leaves the current function call with the specified return value."),
-            "yield": ("yield [value]", "Yields a value from a generator function."),
-            "async": ("async def ...", "Defines a coroutine function."),
-            "await": ("await expression", "Suspends execution of the enclosing coroutine until the awaitable is complete."),
-            "if": ("if condition:", "Conditional execution branch."),
-            "elif": ("elif condition:", "Alternative conditional execution branch."),
-            "else": ("else:", "Fallback execution branch when prior conditions evaluate to false."),
-            "for": ("for target in iterable:", "Iterates over items of any sequence or iterable."),
-            "while": ("while condition:", "Executes a block of code as long as the condition remains true."),
-            "try": ("try: ... except:", "Block for handling exceptions."),
-            "except": ("except Exception as e:", "Catches and handles specified exceptions."),
-            "finally": ("finally:", "Always executes after try/except blocks regardless of exceptions."),
-            "with": ("with context_manager:", "Wraps execution with methods defined by a context manager."),
-            "class": ("class ClassName:", "Defines a new user-defined class."),
-            "def": ("def function_name(...):", "Defines a function or method.")
+            "len": ("len(s) -> int", "Return the number of items in a container.", ["s: object"]),
+            "print": ("print(*objects, sep=' ', end='\\n')", "Prints values to a stream, or to sys.stdout by default.", ["*objects", "sep=' '", "end='\\n'"]),
+            "range": ("range(stop) or range(start, stop[, step])", "Return an object that produces a sequence of integers.", ["start: int = 0", "stop: int", "step: int = 1"]),
+            "import": ("import module", "Imports modules into the current namespace.", []),
+            "from": ("from module import name", "Imports specific attributes from a module.", []),
+            "return": ("return [value]", "Leaves the current function call with the specified return value.", []),
+            "yield": ("yield [value]", "Yields a value from a generator function.", []),
+            "async": ("async def ...", "Defines a coroutine function.", []),
+            "await": ("await expression", "Suspends execution of the enclosing coroutine until the awaitable is complete.", []),
+            "if": ("if condition:", "Conditional execution branch.", []),
+            "elif": ("elif condition:", "Alternative conditional execution branch.", []),
+            "else": ("else:", "Fallback execution branch when prior conditions evaluate to false.", []),
+            "for": ("for target in iterable:", "Iterates over items of any sequence or iterable.", []),
+            "while": ("while condition:", "Executes a block of code as long as the condition remains true.", []),
+            "try": ("try: ... except:", "Block for handling exceptions.", []),
+            "except": ("except Exception as e:", "Catches and handles specified exceptions.", []),
+            "finally": ("finally:", "Always executes after try/except blocks regardless of exceptions.", []),
+            "with": ("with context_manager:", "Wraps execution with methods defined by a context manager.", []),
+            "class": ("class ClassName:", "Defines a new user-defined class.", []),
+            "def": ("def function_name(...):", "Defines a function or method.", [])
         }
 
         if symbol in python_builtins:
-            title, doc = python_builtins[symbol]
+            entry = python_builtins[symbol]
+            title, doc = entry[0], entry[1]
+            args = entry[2] if len(entry) > 2 else []
             return {
                 "found": True,
                 "symbol": symbol,
                 "title": title,
                 "doc": doc,
-                "kind": "keyword"
+                "kind": "keyword",
+                "args": args
             }
 
         return {
@@ -2401,6 +3127,9 @@ if __name__ == "__main__":
     engine.rootContext().setContextProperty("settingsBackend", settingsBackend)
     engine.rootContext().setContextProperty("lspManager", backend.lsp_manager)
 
+    # Pre-warm ChatGPT AI client immediately once event loop starts (runs in external Chromium process, 0 UI block)
+    QTimer.singleShot(0, aiBackend.prewarm)
+
     engine.load("qml/main.qml")
     if not engine.rootObjects():
         # Fallback to main.qml in root if qml/ directory isn't used
@@ -2500,7 +3229,7 @@ if __name__ == "__main__":
                                     if self.backend:
                                         self.backend.windowMaximizedChanged.emit(is_max)
                                     DWMWA_WINDOW_CORNER_PREFERENCE = 33
-                                    pref = ctypes.c_int(1 if is_max else 2)  # 1=DONOTROUND, 2=ROUND
+                                    pref = ctypes.c_int(2)  # 2 = DWMWCP_ROUND (Windows 11 standard rounded corners)
                                     ctypes.windll.dwmapi.DwmSetWindowAttribute(
                                         self.hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ctypes.byref(pref), ctypes.sizeof(pref)
                                     )
@@ -2536,6 +3265,10 @@ if __name__ == "__main__":
                                             params.rgrc[0] = mi.rcWork
                                             return True, 0
                                     return True, 0
+                            elif msg.message == 0x0085:  # WM_NCPAINT
+                                return True, 0  # Suppress DWM painting native caption buttons
+                            elif msg.message == 0x0086:  # WM_NCACTIVATE
+                                return True, 1  # Suppress DWM painting native buttons on activate
                     return False, 0
 
             win_filter = FramelessWindowNativeEventFilter(hwnd, backend)
@@ -2548,6 +3281,17 @@ if __name__ == "__main__":
             ctypes.windll.user32.SetWindowPos(
                 hwnd, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED
             )
+
+            # Explicitly enforce Windows 11 rounded corners on startup
+            DWMWA_WINDOW_CORNER_PREFERENCE = 33
+            pref = ctypes.c_int(2)  # 2 = DWMWCP_ROUND (Windows 11 standard rounded corners)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ctypes.byref(pref), ctypes.sizeof(pref)
+            )
+
+            saved_theme = settingsBackend.get_saved_theme_name() if hasattr(settingsBackend, "get_saved_theme_name") else ""
+            if saved_theme and saved_theme.lower() == "glass":
+                backend.apply_window_glass_mode(True)
         except Exception as e:
             print("Native window setup warning:", e)
 

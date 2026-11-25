@@ -45,44 +45,77 @@ class ChatGPTClient:
                 from playwright.sync_api import sync_playwright
                 if not playwright:
                     playwright = sync_playwright().start()
-                if not browser:
-                    browser = playwright.chromium.launch(
-                        headless=self.headless,
-                        args=[
-                            "--disable-blink-features=AutomationControlled",
-                            "--no-sandbox",
-                            "--disable-setuid-sandbox",
-                            "--disable-dev-shm-usage",
-                            "--disable-extensions",
-                            "--disable-gpu",
-                            "--disable-background-networking",
-                            "--disable-default-apps",
-                            "--disable-sync",
-                            "--blink-settings=imagesEnabled=false",
-                        ]
-                    )
                 if not context:
-                    context = browser.new_context(
-                        user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
-                        viewport={"width": 1920, "height": 1080},
-                        locale="en-US",
-                        timezone_id="Asia/Kolkata"
-                    )
+                    cache_dir = os.path.join(os.path.expanduser("~"), ".dgx_studio", "ai_browser_cache")
+                    os.makedirs(cache_dir, exist_ok=True)
+                    launch_args = [
+                        "--disable-blink-features=AutomationControlled",
+                        "--no-sandbox",
+                        "--disable-setuid-sandbox",
+                        "--disable-dev-shm-usage",
+                        "--disable-extensions",
+                        "--disable-gpu",
+                        "--disable-background-networking",
+                        "--disable-default-apps",
+                        "--disable-sync",
+                        "--no-first-run",
+                        "--no-default-browser-check",
+                        "--disable-features=TranslateUI",
+                        "--disable-background-timer-throttling",
+                        "--disable-renderer-backgrounding",
+                        "--blink-settings=imagesEnabled=false",
+                    ]
+                    ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"
+                    try:
+                        context = playwright.chromium.launch_persistent_context(
+                            user_data_dir=cache_dir,
+                            headless=self.headless,
+                            args=launch_args,
+                            user_agent=ua,
+                            viewport={"width": 1920, "height": 1080},
+                            locale="en-US",
+                            timezone_id="Asia/Kolkata",
+                        )
+                        page = context.pages[0] if context.pages else context.new_page()
+                    except Exception:
+                        # Fallback to ephemeral context if cache dir is locked by another instance
+                        if not browser:
+                            browser = playwright.chromium.launch(headless=self.headless, args=launch_args)
+                        context = browser.new_context(
+                            user_agent=ua,
+                            viewport={"width": 1920, "height": 1080},
+                            locale="en-US",
+                            timezone_id="Asia/Kolkata",
+                        )
+                        page = context.new_page()
+
                 if not page or page.is_closed():
                     page = context.new_page()
-                    # Block images, fonts, and media to dramatically cut page load time and memory usage
-                    def _route_filter(route):
-                        if route.request.resource_type in ("image", "media", "font", "imageset"):
-                            route.abort()
-                        else:
-                            route.continue_()
-                    try:
-                        page.route("**/*", _route_filter)
-                    except Exception:
-                        pass
-                    page.goto("https://chatgpt.com/", wait_until="domcontentloaded", timeout=45000)
-                    time.sleep(0.5)
-                    dismiss_modals(page)
+
+                # Block images, fonts, media, and heavy telemetry to cut page load time below 1s
+                def _route_filter(route):
+                    req = route.request
+                    if req.resource_type in ("image", "media", "font", "imageset"):
+                        route.abort()
+                        return
+                    u = req.url.lower()
+                    if any(d in u for d in ("statsig", "sentry.io", "datadoghq", "intercom", "clarity.ms", "doubleclick", "googletagmanager")):
+                        route.abort()
+                        return
+                    route.continue_()
+
+                try:
+                    page.route("**/*", _route_filter)
+                except Exception:
+                    pass
+
+                if "chatgpt.com" not in (page.url or ""):
+                    page.goto("https://chatgpt.com/", wait_until="commit", timeout=45000)
+                try:
+                    page.wait_for_selector('#prompt-textarea, div[contenteditable="true"], textarea', timeout=8000)
+                except Exception:
+                    pass
+                dismiss_modals(page)
                 self.is_connected = True
                 print("[CustomApi] Successfully connected to ChatGPT service.")
                 return True
@@ -209,153 +242,172 @@ class ChatGPTClient:
                     prompt = args.get("prompt", "")
                     chunk_callback = args.get("chunk_callback", None)
 
-                    if not self.is_connected or not page or page.is_closed():
-                        if not init_browser():
-                            raise RuntimeError("Could not establish connection with ChatGPT service.")
+                    def _execute_ask_once():
+                        nonlocal page
+                        if not self.is_connected or not page or page.is_closed():
+                            if not init_browser():
+                                raise RuntimeError("Could not establish connection with ChatGPT service.")
 
-                    dismiss_modals(page)
-
-                    # Locate active textbox
-                    textbox = None
-                    for _ in range(25):
                         dismiss_modals(page)
-                        textbox = get_active_textbox(page)
-                        if textbox:
-                            break
-                        time.sleep(0.15)
 
-                    if not textbox:
-                        raise RuntimeError("Chat input textbox not found or busy.")
+                        # Locate active textbox (wait up to 7.5s for cold-start hydration)
+                        textbox = None
+                        for _ in range(50):
+                            dismiss_modals(page)
+                            textbox = get_active_textbox(page)
+                            if textbox:
+                                break
+                            time.sleep(0.15)
 
-                    # Track count of existing assistant messages before sending new prompt
-                    try:
-                        initial_assistant_count = page.locator('[data-message-role="assistant"], [data-message-author-role="assistant"]').count()
-                    except Exception:
-                        initial_assistant_count = 0
+                        if not textbox:
+                            raise RuntimeError("Chat input textbox not found or busy.")
 
-                    # Enter prompt
-                    try:
-                        textbox.click(timeout=3000)
-                    except Exception as click_err:
-                        dismiss_modals(page)
+                        # Track count of existing assistant messages before sending new prompt
+                        try:
+                            initial_assistant_count = page.locator('[data-message-role="assistant"], [data-message-author-role="assistant"]').count()
+                        except Exception:
+                            initial_assistant_count = 0
+
+                        # Enter prompt
                         try:
                             textbox.click(timeout=3000)
-                        except Exception:
-                            raise click_err
+                        except Exception as click_err:
+                            dismiss_modals(page)
+                            try:
+                                textbox.click(timeout=3000)
+                            except Exception:
+                                raise click_err
 
-                    try:
-                        textbox.fill(prompt)
-                    except Exception:
                         try:
-                            textbox.evaluate('(el, text) => { el.innerText = text; el.dispatchEvent(new Event("input", { bubbles: true })); }', prompt)
-                        except Exception:
-                            textbox.type(prompt)
-                    time.sleep(0.1)
-                    textbox.press("Enter")
-
-                    try:
-                        send_btn = page.locator('button[data-testid="send-button"], button[aria-label="Send prompt"], button[data-testid="fruitjuice-send-button"]').first
-                        if send_btn.count() > 0 and send_btn.is_enabled():
-                            send_btn.click()
-                    except Exception:
-                        pass
-
-                    # Stream response
-                    stable_cycles = 0
-                    previous = ""
-                    last_reported_len = 0
-                    full_response = ""
-
-                    for _ in range(300):  # up to 45 seconds polling with 0.15s interval
-                        time.sleep(0.15)
-                        dismiss_modals(page)
-
-                        messages = page.locator('[data-message-role="assistant"], [data-message-author-role="assistant"]')
-                        count = messages.count()
-                        if count <= initial_assistant_count:
-                            continue
-
-                        res = messages.nth(count - 1)
-                        try:
-                            current = res.evaluate("""(el) => {
-                                const clone = el.cloneNode(true);
-                                // Remove sr-only / accessibility headers like 'ChatGPT said:'
-                                const srOnlyEls = clone.querySelectorAll('.sr-only, [aria-label*="ChatGPT said"], [aria-label*="ChatGPT"]');
-                                srOnlyEls.forEach(s => s.remove());
-                                const headers = clone.querySelectorAll('h1, h2, h3, h4, h5, h6, span, p, div');
-                                headers.forEach(h => {
-                                    if (h.innerText && /^\\s*Chat\\s*GPT\\s*said:?\\s*$/i.test(h.innerText.trim())) {
-                                        h.remove();
-                                    }
-                                });
-                                const pres = clone.querySelectorAll('pre');
-                                pres.forEach(pre => {
-                                    let codeEl = pre.querySelector('code');
-                                    let codeText = codeEl ? codeEl.innerText : pre.innerText;
-                                    let lang = '';
-                                    if (codeEl) {
-                                        const classes = codeEl.className || '';
-                                        const match = classes.match(/language-([a-zA-Z0-9_+.\\-]+)/);
-                                        if (match) lang = match[1];
-                                    }
-                                    if (!lang) {
-                                        const langSpan = pre.querySelector('span');
-                                        if (langSpan && !langSpan.innerText.toLowerCase().includes('copy')) {
-                                            lang = langSpan.innerText.trim();
-                                        }
-                                    }
-                                    const marker = document.createTextNode('\\n```' + lang + '\\n' + codeText + '\\n```\\n');
-                                    if (pre.parentNode) {
-                                        pre.parentNode.replaceChild(marker, pre);
-                                    }
-                                });
-                                return clone.innerText || clone.textContent || '';
-                            }""")
+                            textbox.fill(prompt)
                         except Exception:
                             try:
-                                md = res.locator(".markdown, [data-assistant-markdown]").first
-                                if md.count() > 0:
-                                    current = md.inner_text()
-                                else:
-                                    current = res.inner_text()
+                                textbox.evaluate('(el, text) => { el.innerText = text; el.dispatchEvent(new Event("input", { bubbles: true })); }', prompt)
                             except Exception:
-                                current = ""
+                                textbox.type(prompt)
+                        time.sleep(0.1)
+                        textbox.press("Enter")
 
-                        if current:
-                            current = re.sub(r'^\s*Chat\s*GPT\s*said:?\s*', '', current, flags=re.IGNORECASE)
-                            if len(current) > last_reported_len and chunk_callback:
-                                chunk = current[last_reported_len:]
-                                chunk_callback(chunk)
-                                last_reported_len = len(current)
-
-                            if current == previous and len(current) > 0:
-                                stable_cycles += 1
-                            else:
-                                stable_cycles = 0
-
-                            stop_btn = page.locator('button[data-testid="stop-button"], button[aria-label="Stop generating"]')
-                            is_generating = stop_btn.count() > 0 and stop_btn.first.is_visible()
-
+                        try:
                             send_btn = page.locator('button[data-testid="send-button"], button[aria-label="Send prompt"], button[data-testid="fruitjuice-send-button"]').first
-                            send_ready = send_btn.count() > 0 and send_btn.is_enabled()
+                            if send_btn.count() > 0 and send_btn.is_enabled():
+                                send_btn.click()
+                        except Exception:
+                            pass
 
-                            if not is_generating and len(current) > 0:
-                                if send_ready or stable_cycles >= 2:
-                                    full_response = current
-                                    break
+                        # Stream response
+                        stable_cycles = 0
+                        previous = ""
+                        last_reported_len = 0
+                        full_response = ""
 
-                            previous = current
+                        for _ in range(300):  # up to 45 seconds polling with 0.15s interval
+                            time.sleep(0.15)
+                            dismiss_modals(page)
 
-                            previous = current
+                            messages = page.locator('[data-message-role="assistant"], [data-message-author-role="assistant"]')
+                            count = messages.count()
+                            if count <= initial_assistant_count:
+                                continue
 
-                    final_resp = full_response or previous
-                    if final_resp:
-                        final_resp = re.sub(r'^\s*Chat\s*GPT\s*said:?\s*', '', final_resp, flags=re.IGNORECASE)
+                            res = messages.nth(count - 1)
+                            try:
+                                current = res.evaluate("""(el) => {
+                                    const clone = el.cloneNode(true);
+                                    // Remove sr-only / accessibility headers like 'ChatGPT said:'
+                                    const srOnlyEls = clone.querySelectorAll('.sr-only, [aria-label*="ChatGPT said"], [aria-label*="ChatGPT"]');
+                                    srOnlyEls.forEach(s => s.remove());
+                                    const headers = clone.querySelectorAll('h1, h2, h3, h4, h5, h6, span, p, div');
+                                    headers.forEach(h => {
+                                        if (h.innerText && /^\\s*Chat\\s*GPT\\s*said:?\\s*$/i.test(h.innerText.trim())) {
+                                            h.remove();
+                                        }
+                                    });
+                                    const pres = clone.querySelectorAll('pre');
+                                    pres.forEach(pre => {
+                                        let codeEl = pre.querySelector('code');
+                                        let codeText = codeEl ? codeEl.innerText : pre.innerText;
+                                        let lang = '';
+                                        if (codeEl) {
+                                            const classes = codeEl.className || '';
+                                            const match = classes.match(/language-([a-zA-Z0-9_+.\\-]+)/);
+                                            if (match) lang = match[1];
+                                        }
+                                        if (!lang) {
+                                            const langSpan = pre.querySelector('span');
+                                            if (langSpan && !langSpan.innerText.toLowerCase().includes('copy')) {
+                                                lang = langSpan.innerText.trim();
+                                            }
+                                        }
+                                        const marker = document.createTextNode('\\n```' + lang + '\\n' + codeText + '\\n```\\n');
+                                        if (pre.parentNode) {
+                                            pre.parentNode.replaceChild(marker, pre);
+                                        }
+                                    });
+                                    return clone.innerText || clone.textContent || '';
+                                }""")
+                            except Exception:
+                                try:
+                                    md = res.locator(".markdown, [data-assistant-markdown]").first
+                                    if md.count() > 0:
+                                        current = md.inner_text()
+                                    else:
+                                        current = res.inner_text()
+                                except Exception:
+                                    current = ""
 
-                    if not final_resp:
-                        raise RuntimeError("No response returned from ChatGPT service.")
+                            if current:
+                                current = re.sub(r'^\s*Chat\s*GPT\s*said:?\s*', '', current, flags=re.IGNORECASE)
+                                if len(current) > last_reported_len and chunk_callback:
+                                    chunk = current[last_reported_len:]
+                                    chunk_callback(chunk)
+                                    last_reported_len = len(current)
 
-                    result_holder["response"] = final_resp
+                                if current == previous and len(current) > 0:
+                                    stable_cycles += 1
+                                else:
+                                    stable_cycles = 0
+
+                                stop_btn = page.locator('button[data-testid="stop-button"], button[aria-label="Stop generating"]')
+                                is_generating = stop_btn.count() > 0 and stop_btn.first.is_visible()
+
+                                send_btn = page.locator('button[data-testid="send-button"], button[aria-label="Send prompt"], button[data-testid="fruitjuice-send-button"]').first
+                                send_ready = send_btn.count() > 0 and send_btn.is_enabled()
+
+                                if not is_generating and len(current) > 0:
+                                    if send_ready or stable_cycles >= 2:
+                                        full_response = current
+                                        break
+
+                                previous = current
+
+                        final_resp = full_response or previous
+                        if final_resp:
+                            final_resp = re.sub(r'^\s*Chat\s*GPT\s*said:?\s*', '', final_resp, flags=re.IGNORECASE)
+
+                        if not final_resp:
+                            raise RuntimeError("No response returned from ChatGPT service.")
+                        return final_resp
+
+                    # Attempt with automatic 1-time recovery on cold-start/hydration race
+                    try:
+                        result_holder["response"] = _execute_ask_once()
+                    except Exception as first_err:
+                        print(f"[CustomApi] First attempt notice ({first_err}), recovering & retrying...")
+                        try:
+                            if page and not page.is_closed():
+                                page.goto("https://chatgpt.com/", wait_until="domcontentloaded", timeout=20000)
+                                try:
+                                    page.wait_for_selector('#prompt-textarea, div[contenteditable="true"], textarea', timeout=8000)
+                                except Exception:
+                                    pass
+                                dismiss_modals(page)
+                            else:
+                                self.is_connected = False
+                                init_browser()
+                        except Exception:
+                            pass
+                        result_holder["response"] = _execute_ask_once()
 
             except Exception as e:
                 print(f"[CustomApi] Error during prompt execution: {e}")
@@ -366,6 +418,8 @@ class ChatGPTClient:
 
         # Cleanup on shutdown
         try:
+            if context:
+                context.close()
             if browser:
                 browser.close()
             if playwright:

@@ -87,81 +87,18 @@ var LANGUAGES = [
         name: "C#",
         extensions: [".cs"],
         keywords: [
-            // Standard C# Keywords
-            "using", "namespace", "class", "struct", "interface", "enum", "public",
-            "private", "protected", "internal", "static", "readonly", "override",
-            "virtual", "abstract", "sealed", "async", "await", "Task", "void", "int",
-            "float", "double", "decimal", "string", "bool", "byte", "char", "object",
-            "var", "return", "if", "else", "for", "foreach", "while", "do", "switch",
-            "case", "default", "break", "continue", "new", "this", "base", "get", "set",
-            "init", "try", "catch", "finally", "throw", "null", "true", "false", "in", "out",
-            "ref", "is", "as", "typeof", "sizeof", "lock", "yield", "delegate", "event",
+            "using", "namespace", "class", "struct", "record", "interface", "enum", "public",
+            "private", "protected", "internal", "static", "readonly", "volatile", "override",
+            "virtual", "abstract", "sealed", "async", "await", "Task", "void", "int", "uint",
+            "short", "ushort", "long", "ulong", "float", "double", "decimal", "string", "bool",
+            "byte", "sbyte", "char", "object", "dynamic", "var", "return", "if", "else", "for",
+            "foreach", "while", "do", "switch", "case", "default", "break", "continue", "goto",
+            "new", "this", "base", "get", "set", "init", "try", "catch", "finally", "throw",
+            "null", "true", "false", "in", "out", "ref", "is", "as", "typeof", "sizeof",
+            "nameof", "stackalloc", "fixed", "checked", "unchecked", "unsafe", "lock", "yield",
+            "delegate", "event", "params", "const", "extern", "operator", "implicit", "explicit",
             "Console", "WriteLine", "List", "Dictionary", "HashSet", "Queue", "Stack",
-            "IEnumerable", "IEnumerator", "Math", "Convert", "Action", "Func",
-
-            // Unity Engine Core Classes & Components
-            "MonoBehaviour", "ScriptableObject", "GameObject", "Transform", "RectTransform",
-            "Component", "Object", "Behaviour", "Camera", "Light", "AudioSource", "AudioClip",
-            "AudioListener", "Renderer", "MeshRenderer", "SkinnedMeshRenderer", "MeshFilter",
-            "Material", "Shader", "Texture", "Texture2D", "Sprite", "SpriteRenderer",
-            "Canvas", "CanvasGroup", "CanvasScaler", "GraphicRaycaster",
-
-            // Unity Engine Math, Vectors & Structs
-            "Vector2", "Vector3", "Vector4", "Vector2Int", "Vector3Int",
-            "Quaternion", "Matrix4x4", "Color", "Color32", "Mathf", "Bounds", "Rect",
-            "Ray", "Ray2D", "RaycastHit", "RaycastHit2D", "Plane",
-
-            // Unity Engine Physics & Colliders
-            "Rigidbody", "Rigidbody2D", "Collider", "Collider2D", "BoxCollider", "BoxCollider2D",
-            "SphereCollider", "CapsuleCollider", "CapsuleCollider2D", "MeshCollider",
-            "CharacterController", "Physics", "Physics2D", "PhysicsMaterial2D", "PhysicMaterial",
-            "Collision", "Collision2D", "ContactPoint", "Joint", "HingeJoint",
-
-            // Unity Engine Lifecycle & Event Methods
-            "Awake", "Start", "Update", "FixedUpdate", "LateUpdate", "OnEnable", "OnDisable",
-            "OnDestroy", "OnTriggerEnter", "OnTriggerStay", "OnTriggerExit",
-            "OnTriggerEnter2D", "OnTriggerStay2D", "OnTriggerExit2D",
-            "OnCollisionEnter", "OnCollisionStay", "OnCollisionExit",
-            "OnCollisionEnter2D", "OnCollisionStay2D", "OnCollisionExit2D",
-            "OnGUI", "OnDrawGizmos", "OnDrawGizmosSelected", "OnValidate",
-            "OnBecameVisible", "OnBecameInvisible", "OnApplicationQuit", "OnApplicationPause",
-
-            // Unity Engine APIs & Methods
-            "Instantiate", "Destroy", "DestroyImmediate", "GetComponent", "GetComponents",
-            "GetComponentInChildren", "GetComponentsInChildren", "GetComponentInParent",
-            "GetComponentsInParent", "TryGetComponent", "AddComponent",
-            "FindObjectOfType", "FindObjectsOfType", "FindWithTag", "FindGameObjectsWithTag",
-            "CompareTag", "SendMessage", "BroadcastMessage", "SetActive",
-            "Translate", "Rotate", "RotateAround", "LookAt",
-            "StartCoroutine", "StopCoroutine", "StopAllCoroutines",
-            "WaitForSeconds", "WaitForSecondsRealtime", "WaitForEndOfFrame", "WaitForFixedUpdate", "WaitUntil", "WaitWhile",
-
-            // Unity Engine Subsystems (Input, Time, SceneManagement, UI, Audio, Debug)
-            "Time", "deltaTime", "fixedDeltaTime", "timeScale",
-            "Input", "GetAxis", "GetAxisRaw", "GetButton", "GetButtonDown", "GetButtonUp",
-            "GetKey", "GetKeyDown", "GetKeyUp", "mousePosition", "touchCount", "touches", "KeyCode",
-            "Debug", "Log", "LogWarning", "LogError", "LogException", "DrawRay", "DrawLine", "Break",
-            "SceneManager", "LoadScene", "LoadSceneAsync", "GetActiveScene", "Scene",
-            "Application", "targetFrameRate", "persistentDataPath", "dataPath", "streamingAssetsPath", "Quit",
-            "Screen", "width", "height", "dpi", "fullScreen",
-            "PlayerPrefs", "SetInt", "GetInt", "SetFloat", "GetFloat", "SetString", "GetString", "Save", "HasKey",
-            "Resources", "Load", "LoadAsync", "LoadAll", "UnloadUnusedAssets",
-            "Gizmos", "color", "DrawWireSphere", "DrawWireCube", "DrawSphere", "DrawCube",
-            "Random", "Range", "value", "insideUnitSphere", "insideUnitCircle", "rotation",
-
-            // Unity UI & TextMeshPro
-            "Button", "Image", "RawImage", "Text", "Slider", "Toggle", "Scrollbar", "Dropdown",
-            "InputField", "TMP_Text", "TextMeshPro", "TextMeshProUGUI", "TMP_InputField", "TMP_Dropdown",
-
-            // Unity Animation & Navigation
-            "Animation", "Animator", "AnimatorStateInfo", "Play", "SetTrigger", "ResetTrigger",
-            "SetBool", "GetBool", "SetFloat", "GetFloat", "SetInteger", "GetInteger",
-            "NavMesh", "NavMeshAgent", "NavMeshObstacle", "SetDestination",
-
-            // Unity Attributes
-            "SerializeField", "HideInInspector", "Header", "Tooltip", "Range", "Space",
-            "RequireComponent", "DisallowMultipleComponent", "ExecuteInEditMode", "ExecuteAlways",
-            "CreateAssetMenu", "ContextMenu", "ContextMenuItem", "Serializable"
+            "IEnumerable", "IEnumerator", "Math", "Convert", "Action", "Func"
         ]
     },
     {

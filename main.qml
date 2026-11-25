@@ -7,9 +7,10 @@ import QtQuick.Dialogs
 import QtCore
 
 import "."
-import "components"
-import "ai"
-import "music"
+import "qml"
+import "qml/components"
+import "qml/ai"
+import "qml/music"
 
 Window {
     id: mainWindow
@@ -390,6 +391,7 @@ Window {
         AppHeader {
             id: appHeader
             Layout.fillWidth: true
+            theme: theme
             isMaximized: (mainWindow.visibility === Window.Maximized || mainWindow.visibility === Window.FullScreen || mainWindow.windowState === Qt.WindowMaximized) && (typeof Screen !== "undefined" && Screen.desktopAvailableWidth ? mainWindow.width >= Screen.desktopAvailableWidth - 30 : true)
             activeProjectName: explorerPanel.workspaceName
             activeFileName: editorArea.activeFileName
@@ -547,6 +549,7 @@ Window {
                         onRequestOpenFile: openFileDialog.open()
                         onRequestOpenFolder: openFolderDialog.open()
                         onRequestRunFile: mainWindow.runActiveFile()
+                        onSaveAsRequested: saveAsDialog.open()
 
                         onAskAi: function(code, startPos, endPos, langId) {
                             if (!mainWindow.rightPanelVisible) {
@@ -1168,6 +1171,7 @@ Window {
         }
 
         mainWindow.terminalVisible = true;
+        terminalPanel.activeTab = "TERMINAL";
         terminalPanel.addOutputLog("Build/Run", "Executing " + (editorArea.activeFileName || "script") + " [" + cmd + "]");
         terminalPanel.executeCommand(cmd);
     }

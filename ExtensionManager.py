@@ -462,6 +462,43 @@ def resolve_dotnet_global_tool(package_name: str, executable_name: Optional[str]
 
 
 
+def refresh_system_path():
+    """Refreshes os.environ['PATH'] from the Windows Registry (system + user) so newly installed packages are immediately available without restarting."""
+    if sys.platform != "win32":
+        return
+    try:
+        import winreg
+        paths_to_add = []
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment") as k:
+                sys_p, _ = winreg.QueryValueEx(k, "Path")
+                if sys_p:
+                    paths_to_add.extend(sys_p.split(";"))
+        except Exception:
+            pass
+
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Environment") as k:
+                user_p, _ = winreg.QueryValueEx(k, "Path")
+                if user_p:
+                    paths_to_add.extend(user_p.split(";"))
+        except Exception:
+            pass
+
+        current_paths = os.environ.get("PATH", "").split(os.pathsep)
+        all_paths = paths_to_add + current_paths
+        seen = set()
+        clean_paths = []
+        for p in all_paths:
+            p_strip = p.strip().strip('"')
+            if p_strip and p_strip.lower() not in seen:
+                seen.add(p_strip.lower())
+                clean_paths.append(p_strip)
+        os.environ["PATH"] = os.pathsep.join(clean_paths)
+    except Exception:
+        pass
+
+
 def locate_executable(cmd: str, custom_path: Optional[str] = None) -> Optional[str]:
 
     """
@@ -2911,6 +2948,10 @@ class ExtensionManager(QObject):
     # File & Folder Icon Themes Signal
     iconThemeChanged = Signal()
 
+    # Open VSX / VS Code Extension Registry Signals
+    openVsxSearchCompleted = Signal(list)
+    openVsxInstallProgress = Signal(str, str, str)  # extId, status, message
+
 
 
     _custom_ai_resolver: Optional[Callable[[str], str]] = None
@@ -2982,6 +3023,8 @@ class ExtensionManager(QObject):
         self._custom_settings: Dict[str, dict] = {}
 
         self._custom_shortcuts: Dict[str, dict] = {}
+        self._mouse_scroll_listeners: Dict[str, list] = {}
+        self._mouse_click_listeners: Dict[str, list] = {}
 
         self._editor_change_listeners: List[Callable] = []
 
@@ -3643,6 +3686,50 @@ class ExtensionManager(QObject):
 
         self._load_icon_theme_by_id(target)
 
+    def _sanitize_svg_path(self, path: str) -> str:
+        if not path or not path.lower().endswith(".svg") or not os.path.exists(path):
+            return path
+        try:
+            with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                content = f.read()
+            if "display-p3" not in content:
+                return path
+
+            cache_dir = os.path.join(os.path.expanduser("~"), ".dgx", "cache", "sanitized_icons")
+            os.makedirs(cache_dir, exist_ok=True)
+            import hashlib
+            h = hashlib.sha256(path.encode("utf-8")).hexdigest()[:16]
+            cached_path = os.path.join(cache_dir, f"{h}_{os.path.basename(path)}")
+            if os.path.exists(cached_path) and os.path.getmtime(cached_path) >= os.path.getmtime(path):
+                return cached_path
+
+            def _conv_p3(m):
+                try:
+                    r = float(m.group(1))
+                    g = float(m.group(2))
+                    b = float(m.group(3))
+                    a = float(m.group(4)) if m.group(4) else 1.0
+                    cr = max(0, min(255, int(round(r * 255))))
+                    cg = max(0, min(255, int(round(g * 255))))
+                    cb = max(0, min(255, int(round(b * 255))))
+                    if a < 1.0:
+                        ca = max(0, min(255, int(round(a * 255))))
+                        return f"#{cr:02x}{cg:02x}{cb:02x}{ca:02x}"
+                    return f"#{cr:02x}{cg:02x}{cb:02x}"
+                except Exception:
+                    return m.group(0)
+
+            sanitized = re.sub(
+                r'color\(display-p3\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*/\s*([\d.]+))?\)',
+                _conv_p3,
+                content
+            )
+            with open(cached_path, "w", encoding="utf-8") as f:
+                f.write(sanitized)
+            return cached_path
+        except Exception as e:
+            return path
+
     def _load_icon_theme_by_id(self, theme_id: str):
         if theme_id == "none" or theme_id not in self._contributed_icon_themes:
             self._active_icon_theme_id = "none"
@@ -3659,7 +3746,8 @@ class ExtensionManager(QObject):
             for k, v in icon_defs.items():
                 if isinstance(v, dict) and "iconPath" in v:
                     full_p = os.path.normpath(os.path.join(base_dir, v["iconPath"])).replace("\\", "/")
-                    resolved_defs[k] = QUrl.fromLocalFile(full_p).toString()
+                    sanitized_p = self._sanitize_svg_path(full_p)
+                    resolved_defs[k] = QUrl.fromLocalFile(sanitized_p).toString()
 
             self._active_icon_cache = {
                 "id": theme_id,
@@ -3918,22 +4006,25 @@ def on_shortcut_triggered():
 
 
                 # Call activate(context) if implemented
-
                 if hasattr(module, "activate"):
-
                     ctx = DGXExtensionContext(ext.id, self)
-
                     module.activate(ctx)
 
                 print(f"[ExtensionManager] Activated extension '{ext.id}' successfully.")
-
                 return True
 
-        except Exception as e:
-
-            print(f"[ExtensionManager] Error activating extension '{ext.id}': {e}")
-
-        return False
+        except BaseException as e:
+            import traceback
+            tb_str = traceback.format_exc()
+            print(f"[ExtensionManager] Error activating extension '{ext.id}':\n{tb_str}")
+            if hasattr(self, "_terminal_backend") and self._terminal_backend:
+                err_text = f"\r\n\x1b[31;1m[Extension Error] Failed to load/run '{ext.displayName or ext.name or ext.id}':\x1b[0m\r\n\x1b[33m{tb_str}\x1b[0m\r\n"
+                self._terminal_backend.outputReceived.emit(err_text)
+                self._terminal_backend.sessionOutputReceived.emit(0, err_text)
+            self.show_notification(ext.id, "Extension Error", f"Extension '{ext.displayName or ext.name or ext.id}' failed to load: {e}", "alert", None, [])
+            if hasattr(self, "editor_backend") and self.editor_backend and hasattr(self.editor_backend, "notificationRequested"):
+                self.editor_backend.notificationRequested.emit(f"Extension '{ext.displayName or ext.name or ext.id}' error: {e}", "error", "Extension")
+            return False
 
 
 
@@ -4048,10 +4139,208 @@ def on_shortcut_triggered():
 
 
     @Slot(result=list)
-
     def get_installed_extensions(self) -> List[dict]:
-
         return [ext.to_dict() for ext in self._extensions.values()]
+
+    @Slot(str)
+    def search_open_vsx(self, query: str = ""):
+        """
+        Searches the Open VSX registry for VS Code compatible extensions.
+        Runs asynchronously in a background thread to prevent any UI freeze.
+        """
+        def _worker():
+            q = (query or "").strip()
+            results = []
+            
+            popular_vscode_exts = [
+                {
+                    "id": "ms-python.python",
+                    "name": "Python",
+                    "displayName": "Python",
+                    "version": "2024.0.0",
+                    "author": "Microsoft",
+                    "publisher": "ms-python",
+                    "description": "Rich support for the Python language: linting, debugging, code formatting, and IntelliSense.",
+                    "downloadUrl": "https://open-vsx.org/api/ms-python/python/latest/file/ms-python.python.vsix",
+                    "icon": "sparkles",
+                    "category": "Programming Languages"
+                },
+                {
+                    "id": "ms-vscode.cpptools",
+                    "name": "C/C++",
+                    "displayName": "C/C++",
+                    "version": "1.19.0",
+                    "author": "Microsoft",
+                    "publisher": "ms-vscode",
+                    "description": "C/C++ IntelliSense, debugging, and code navigation support for GCC, Clang, and MSVC.",
+                    "downloadUrl": "https://open-vsx.org/api/ms-vscode/cpptools/latest/file/ms-vscode.cpptools.vsix",
+                    "icon": "code",
+                    "category": "Programming Languages"
+                },
+                {
+                    "id": "ms-dotnettools.csharp",
+                    "name": "C#",
+                    "displayName": "C#",
+                    "version": "2.15.0",
+                    "author": "Microsoft",
+                    "publisher": "ms-dotnettools",
+                    "description": "Official C# editing support for .NET, Unity, and Godot C# with Roslyn language services.",
+                    "downloadUrl": "https://open-vsx.org/api/ms-dotnettools/csharp/latest/file/ms-dotnettools.csharp.vsix",
+                    "icon": "file-code",
+                    "category": "Programming Languages"
+                },
+                {
+                    "id": "rust-lang.rust-analyzer",
+                    "name": "rust-analyzer",
+                    "displayName": "rust-analyzer",
+                    "version": "0.3.0",
+                    "author": "The Rust Project Developers",
+                    "publisher": "rust-lang",
+                    "description": "High performance Rust language server providing completion, jump to definition, and cargo integration.",
+                    "downloadUrl": "https://open-vsx.org/api/rust-lang/rust-analyzer/latest/file/rust-lang.rust-analyzer.vsix",
+                    "icon": "cpu",
+                    "category": "Programming Languages"
+                },
+                {
+                    "id": "esbenp.prettier-vscode",
+                    "name": "Prettier - Code formatter",
+                    "displayName": "Prettier",
+                    "version": "10.4.0",
+                    "author": "Prettier",
+                    "publisher": "esbenp",
+                    "description": "Universal opinionated code formatter for JavaScript, TypeScript, JSX, JSON, CSS, and HTML.",
+                    "downloadUrl": "https://open-vsx.org/api/esbenp/prettier-vscode/latest/file/esbenp.prettier-vscode.vsix",
+                    "icon": "brush",
+                    "category": "Formatters"
+                },
+                {
+                    "id": "dbaeumer.vscode-eslint",
+                    "name": "ESLint",
+                    "displayName": "ESLint",
+                    "version": "2.4.0",
+                    "author": "Microsoft",
+                    "publisher": "dbaeumer",
+                    "description": "Integrates ESLint into Studio to identify syntax problems and enforce code standards.",
+                    "downloadUrl": "https://open-vsx.org/api/dbaeumer/vscode-eslint/latest/file/dbaeumer.vscode-eslint.vsix",
+                    "icon": "alert-circle",
+                    "category": "Linters"
+                },
+                {
+                    "id": "visualstudiotoolsforunity.vstu",
+                    "name": "Unity Tools",
+                    "displayName": "Unity Tools",
+                    "version": "1.0.0",
+                    "author": "Microsoft",
+                    "publisher": "visualstudiotoolsforunity",
+                    "description": "Rich Unity Engine development support, documentation integration, and MonoBehaviour snippets.",
+                    "downloadUrl": "https://open-vsx.org/api/visualstudiotoolsforunity/vstu/latest/file/visualstudiotoolsforunity.vstu.vsix",
+                    "icon": "box",
+                    "category": "Frameworks"
+                },
+                {
+                    "id": "geequlim.godot-tools",
+                    "name": "Godot Tools",
+                    "displayName": "Godot Tools",
+                    "version": "2.0.0",
+                    "author": "Geequlim",
+                    "publisher": "geequlim",
+                    "description": "Complete GDScript and Godot Engine integration with scene preview, debugger, and inspector.",
+                    "downloadUrl": "https://open-vsx.org/api/geequlim/godot-tools/latest/file/geequlim.godot-tools.vsix",
+                    "icon": "play",
+                    "category": "Frameworks"
+                },
+                {
+                    "id": "pkief.material-icon-theme",
+                    "name": "Material Icon Theme",
+                    "displayName": "Material Icon Theme",
+                    "version": "5.0.0",
+                    "author": "Philipp Kief",
+                    "publisher": "pkief",
+                    "description": "Material Design file and folder icons for 200+ file extensions and frameworks.",
+                    "downloadUrl": "https://open-vsx.org/api/pkief/material-icon-theme/latest/file/pkief.material-icon-theme.vsix",
+                    "icon": "folder",
+                    "category": "Themes"
+                },
+                {
+                    "id": "zhuangtongfa.material-theme",
+                    "name": "One Dark Pro",
+                    "displayName": "One Dark Pro",
+                    "version": "3.18.0",
+                    "author": "binaryify",
+                    "publisher": "zhuangtongfa",
+                    "description": "Atom's iconic One Dark theme, highly optimized for syntax clarity.",
+                    "downloadUrl": "https://open-vsx.org/api/zhuangtongfa/material-theme/latest/file/zhuangtongfa.material-theme.vsix",
+                    "icon": "moon",
+                    "category": "Themes"
+                }
+            ]
+
+            if not q:
+                self.openVsxSearchCompleted.emit(popular_vscode_exts)
+                return
+
+            try:
+                import urllib.parse
+                url = f"https://open-vsx.org/api/-/search?query={urllib.parse.quote(q)}&size=30"
+                req = urllib.request.Request(url, headers={"User-Agent": "DGX-Studio/1.0"})
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                    extensions = data.get("extensions", [])
+                    for item in extensions:
+                        files = item.get("files", {})
+                        download_url = files.get("download") or f"https://open-vsx.org/api/{item.get('namespace')}/{item.get('name')}/{item.get('version')}/file/{item.get('namespace')}.{item.get('name')}-{item.get('version')}.vsix"
+                        results.append({
+                            "id": f"{item.get('namespace')}.{item.get('name')}",
+                            "name": item.get("displayName") or item.get("name"),
+                            "displayName": item.get("displayName") or item.get("name"),
+                            "version": item.get("version", "1.0.0"),
+                            "author": item.get("namespace"),
+                            "publisher": item.get("namespace"),
+                            "description": item.get("description", "VS Code extension from Open VSX"),
+                            "downloadUrl": download_url,
+                            "icon": "package",
+                            "category": "VS Code Extension"
+                        })
+            except Exception as e:
+                q_lower = q.lower()
+                results = [
+                    x for x in popular_vscode_exts
+                    if q_lower in x["id"].lower() or q_lower in x["name"].lower() or q_lower in x["description"].lower()
+                ]
+
+            self.openVsxSearchCompleted.emit(results if results else popular_vscode_exts)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    @Slot(str, str, str)
+    def install_from_open_vsx(self, download_url: str, ext_id: str, ext_name: str = ""):
+        """
+        Downloads and installs a VS Code .vsix package from Open VSX registry.
+        """
+        def _worker():
+            self.openVsxInstallProgress.emit(ext_id, "downloading", f"Downloading {ext_name or ext_id}...")
+            try:
+                import tempfile
+                temp_dir = tempfile.mkdtemp(prefix="dgx_vsx_")
+                vsix_path = os.path.join(temp_dir, f"{ext_id}.vsix")
+                req = urllib.request.Request(download_url, headers={"User-Agent": "DGX-Studio/1.0"})
+                with urllib.request.urlopen(req, timeout=30) as resp, open(vsix_path, "wb") as out_f:
+                    shutil.copyfileobj(resp, out_f)
+
+                self.openVsxInstallProgress.emit(ext_id, "installing", f"Installing {ext_name or ext_id}...")
+                success, msg = self.install_local_extension(vsix_path)
+                try:
+                    shutil.rmtree(temp_dir, ignore_errors=True)
+                except Exception:
+                    pass
+                if success:
+                    self.openVsxInstallProgress.emit(ext_id, "done", f"Successfully installed {ext_name or ext_id}!")
+                else:
+                    self.openVsxInstallProgress.emit(ext_id, "error", f"Installation failed: {msg}")
+            except Exception as err:
+                self.openVsxInstallProgress.emit(ext_id, "error", f"Error downloading extension: {err}")
+
+        threading.Thread(target=_worker, daemon=True).start()
 
 
 
@@ -4688,7 +4977,16 @@ def on_shortcut_triggered():
 
         # 7. Remove from active contexts
         if extension_id in _active_contexts:
+            ctx_obj = _active_contexts[extension_id]
+            if hasattr(ctx_obj, "mouse") and hasattr(ctx_obj.mouse, "cleanup"):
+                try:
+                    ctx_obj.mouse.cleanup()
+                except Exception:
+                    pass
             del _active_contexts[extension_id]
+
+        self._mouse_scroll_listeners.pop(extension_id, None)
+        self._mouse_click_listeners.pop(extension_id, None)
 
         ext.activated = False
         print(f"[ExtensionManager] Deactivated extension '{extension_id}' successfully.")
@@ -10193,14 +10491,17 @@ def on_shortcut_triggered():
 
 
 
+    @Slot()
+    def refresh_system_path(self):
+        refresh_system_path()
+
     @Slot(str, result=str)
-
     @Slot(str, str, result=str)
-
     def locate_executable(self, cmd: str, custom_path: Optional[str] = None) -> str:
-
         res = locate_executable(cmd, custom_path)
-
+        if not res:
+            refresh_system_path()
+            res = locate_executable(cmd, custom_path)
         return res if res else ""
 
 
@@ -12384,6 +12685,48 @@ RESPONSE FORMAT (JSON ONLY, NO MARKDOWN OUTSIDE JSON):
     def dispatchShortcut(self, key_sequence: str) -> bool:
         return self.dispatch_shortcut(key_sequence)
 
+    def register_mouse_scroll_listener(self, ext_id: str, callback: Callable):
+        if ext_id not in self._mouse_scroll_listeners:
+            self._mouse_scroll_listeners[ext_id] = []
+        self._mouse_scroll_listeners[ext_id].append(callback)
+
+    def register_mouse_click_listener(self, ext_id: str, callback: Callable):
+        if ext_id not in self._mouse_click_listeners:
+            self._mouse_click_listeners[ext_id] = []
+        self._mouse_click_listeners[ext_id].append(callback)
+
+    def dispatch_mouse_scroll(self, x: int, y: int, dx: int, dy: int):
+        for ext_id, cbs in list(self._mouse_scroll_listeners.items()):
+            ext = self.get_extension(ext_id)
+            if ext and not ext.enabled:
+                continue
+            for cb in list(cbs):
+                try:
+                    import inspect
+                    sig = inspect.signature(cb)
+                    num_params = len(sig.parameters)
+                    if num_params >= 4:
+                        cb(x, y, dx, dy)
+                    elif num_params == 2:
+                        cb(dx, dy)
+                    elif num_params == 1:
+                        cb(dy)
+                    else:
+                        cb(x, y, dx, dy)
+                except Exception as e:
+                    print(f"[ExtensionManager] Mouse scroll listener error for '{ext_id}': {e}")
+
+    def dispatch_mouse_click(self, x: int, y: int, button: str):
+        for ext_id, cbs in list(self._mouse_click_listeners.items()):
+            ext = self.get_extension(ext_id)
+            if ext and not ext.enabled:
+                continue
+            for cb in list(cbs):
+                try:
+                    cb(x, y, button)
+                except Exception as e:
+                    print(f"[ExtensionManager] Mouse click listener error for '{ext_id}': {e}")
+
 
 
 
@@ -12855,16 +13198,132 @@ RESPONSE FORMAT (JSON ONLY, NO MARKDOWN OUTSIDE JSON):
 
 
 
+    def find_extension_for_file(self, filepath: str):
+        if not filepath:
+            return None
+        curr = os.path.abspath(filepath)
+        if os.path.isfile(curr):
+            curr = os.path.dirname(curr)
+        for _ in range(5):
+            manifest = os.path.join(curr, "extension.json")
+            if os.path.isfile(manifest):
+                try:
+                    with open(manifest, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                    ext_id = data.get("id") or os.path.basename(curr)
+                    return ext_id, curr
+                except Exception:
+                    pass
+            parent = os.path.dirname(curr)
+            if parent == curr:
+                break
+            curr = parent
+        for ext in self._extensions.values():
+            if ext.path and os.path.abspath(filepath).startswith(os.path.abspath(ext.path)):
+                return ext.id, ext.path
+        return None
+
+    def reload_extension_by_id(self, ext_id: str, ext_dir: str = None) -> bool:
+        ext = self.get_extension(ext_id)
+        if ext and ext.activated:
+            self.deactivate_extension(ext_id)
+
+        mod_name = f"dgx_ext_{ext_id.replace('.', '_')}"
+        if mod_name in sys.modules:
+            del sys.modules[mod_name]
+
+        # Invalidate any cached submodules
+        for k in list(sys.modules.keys()):
+            if k.startswith(f"{mod_name}."):
+                del sys.modules[k]
+
+        if not ext_dir and ext:
+            ext_dir = ext.path
+
+        if ext_dir and os.path.isdir(ext_dir):
+            manifest_file = os.path.join(ext_dir, "extension.json")
+            if os.path.isfile(manifest_file):
+                try:
+                    with open(manifest_file, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                    user_dir = self.user_extensions_dir if (ext and getattr(ext, "is_user_installed", True)) else self.user_extensions_dir
+                    custom_p = self._custom_paths.get(ext_id, "")
+                    new_ext = Extension(data, ext_dir, user_dir, custom_path=custom_p)
+                    new_ext.enabled = (ext_id not in self._disabled_ids)
+                    self._extensions[ext_id] = new_ext
+                    if new_ext.enabled:
+                        self._register_declarative_contributes(new_ext)
+                except Exception as e:
+                    print(f"[ExtensionManager] Notice reloading manifest at {manifest_file}: {e}")
+
+        success = self.activate_extension(ext_id)
+        self.extensionsChanged.emit()
+        name = (self._extensions.get(ext_id).displayName if ext_id in self._extensions else ext_id)
+        if success:
+            print(f"[ExtensionManager] Extension '{name}' auto-reloaded successfully.")
+            self.show_notification(ext_id, "Extension Reloaded", f"Extension '{name}' reloaded successfully.", "check", None, [])
+            if hasattr(self, "editor_backend") and self.editor_backend and hasattr(self.editor_backend, "notificationRequested"):
+                self.editor_backend.notificationRequested.emit(f"Extension '{name}' reloaded successfully.", "success", "Extension")
+            if hasattr(self, "_terminal_backend") and self._terminal_backend:
+                msg_text = f"\r\n\x1b[32;1m[Extension Reloaded]\x1b[0m Extension \x1b[36m'{name}'\x1b[0m reloaded and active.\r\n"
+                self._terminal_backend.outputReceived.emit(msg_text)
+                self._terminal_backend.sessionOutputReceived.emit(0, msg_text)
+        else:
+            print(f"[ExtensionManager] Notice: extension '{name}' could not be re-activated.")
+            if hasattr(self, "editor_backend") and self.editor_backend and hasattr(self.editor_backend, "notificationRequested"):
+                self.editor_backend.notificationRequested.emit(f"Extension '{name}' reload failed.", "error", "Extension")
+        return success
+
+    @Slot(str, result=bool)
+    def check_and_reload_extension_file(self, filepath: str) -> bool:
+        """Checks if filepath belongs to an extension. If so, reloads/activates it and returns True."""
+        if not filepath:
+            return False
+        try:
+            ext_info = self.find_extension_for_file(filepath)
+            if ext_info:
+                ext_id, ext_dir = ext_info
+                name = (self._extensions.get(ext_id).displayName if ext_id in self._extensions else ext_id)
+                print(f"[ExtensionManager] Running/Reloading extension '{name}' ({ext_id}) from file: {filepath}")
+                self.reload_extension_by_id(ext_id, ext_dir)
+                return True
+        except BaseException as e:
+            import traceback
+            tb_str = traceback.format_exc()
+            print(f"[ExtensionManager] Error reloading extension for file '{filepath}':\n{tb_str}")
+            if hasattr(self, "_terminal_backend") and self._terminal_backend:
+                err_text = f"\r\n\x1b[31;1m[Extension Error] Failed to reload extension:\x1b[0m\r\n\x1b[33m{tb_str}\x1b[0m\r\n"
+                self._terminal_backend.outputReceived.emit(err_text)
+                self._terminal_backend.sessionOutputReceived.emit(0, err_text)
+            if hasattr(self, "editor_backend") and self.editor_backend and hasattr(self.editor_backend, "notificationRequested"):
+                self.editor_backend.notificationRequested.emit(f"Extension error: {e}", "error", "Extension")
+            return True
+        return False
+
     def notify_editor_save(self, filepath: str):
+        # 1. Hot-reload extension automatically if saved file belongs to an extension
+        try:
+            ext_info = self.find_extension_for_file(filepath)
+            if ext_info:
+                ext_id, ext_dir = ext_info
+                print(f"[ExtensionManager] Extension file saved: {filepath} -> auto-reloading '{ext_id}'")
+                self.reload_extension_by_id(ext_id, ext_dir)
+        except BaseException as e:
+            import traceback
+            tb_str = traceback.format_exc()
+            print(f"[ExtensionManager] Error during extension auto-reload on save:\n{tb_str}")
+            if hasattr(self, "_terminal_backend") and self._terminal_backend:
+                err_text = f"\r\n\x1b[31;1m[Extension Reload Error]\x1b[0m\r\n\x1b[33m{tb_str}\x1b[0m\r\n"
+                self._terminal_backend.outputReceived.emit(err_text)
+                self._terminal_backend.sessionOutputReceived.emit(0, err_text)
+            if hasattr(self, "editor_backend") and self.editor_backend and hasattr(self.editor_backend, "notificationRequested"):
+                self.editor_backend.notificationRequested.emit(f"Extension reload error: {e}", "error", "Extension")
 
+        # 2. Notify registered editor save listeners
         for cb in self._editor_save_listeners:
-
             try:
-
                 cb(filepath)
-
             except Exception as e:
-
                 print(f"[ExtensionManager] Editor save listener error: {e}")
 
 

@@ -18,6 +18,17 @@ Rectangle {
 
     height: 22
     color: theme ? theme.bgHeader : "#181818"
+    radius: 0
+
+    // Fill top corners if radius > 0
+    Rectangle {
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: root.radius
+        color: root.color
+        visible: root.radius > 0
+    }
 
     // Single 1px top border line separating workspace from status bar
     Rectangle {
@@ -25,6 +36,7 @@ Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
         height: 1
+        radius: 0.5
         color: theme ? theme.borderSubtle : "#282828"
     }
 
@@ -61,11 +73,20 @@ Rectangle {
             Menu {
                 id: langMenu
                 y: -contentHeight - 2
+                    enter: Transition {
+                        NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
+                        NumberAnimation { property: "scale"; from: 0.95; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
+                    }
+                    exit: Transition {
+                        NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 60; easing.type: Easing.InQuad }
+                        NumberAnimation { property: "scale"; from: 1.0; to: 0.96; duration: 60; easing.type: Easing.InQuad }
+                    }
                 background: Rectangle {
                     implicitWidth: 150
-                    color: theme ? theme.bgPopup : "#252526"
-                    border.color: theme ? theme.borderNormal : "#333333"
-                    radius: theme ? theme.radiusSm : 3
+                    color: (theme && theme.bgPopup && theme.bgPopup !== "#130F15" && theme.bgPopup !== "#000000") ? theme.bgPopup : "#221e25"
+                    border.color: "#4a4a52"
+                    border.width: 1
+                    radius: 4
                 }
 
                 Action { text: "Python"; onTriggered: root.languageSelected("Python") }
@@ -258,6 +279,54 @@ Rectangle {
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 onClicked: root.profilerRequested()
+            }
+        }
+
+        // SmartInstall Background Task Pill
+        Rectangle {
+            id: smartInstallBgPill
+            visible: typeof smartInstallDialog !== "undefined" && smartInstallDialog && smartInstallDialog.isBackgrounded && (smartInstallDialog.isInstalling || smartInstallDialog.dialogState === "installing" || smartInstallDialog.dialogState === "executing" || smartInstallDialog.dialogState === "analyzing")
+            height: 18
+            width: bgSiRow.width + 12
+            radius: 3
+            color: bgSiMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "#0284c725"
+            border.color: "#0284c780"
+            border.width: 1
+
+            Row {
+                id: bgSiRow
+                anchors.centerIn: parent
+                spacing: 6
+                VectorIcon {
+                    name: "download"
+                    size: 10
+                    color: "#38bdf8"
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                Text {
+                    text: {
+                        var t = (smartInstallDialog && smartInstallDialog.toolName) ? smartInstallDialog.toolName : "Package";
+                        var pct = (smartInstallDialog && smartInstallDialog.downloadPercentage > 0) ? (" " + smartInstallDialog.downloadPercentage + "%") : "";
+                        return "Installing " + t + pct + " [View]";
+                    }
+                    color: "#38bdf8"
+                    font.pixelSize: 10
+                    font.bold: true
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+            }
+
+            MouseArea {
+                id: bgSiMa
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    if (smartInstallDialog) {
+                        smartInstallDialog.isBackgrounded = false;
+                        smartInstallDialog.isOpen = true;
+                    }
+                }
             }
         }
 

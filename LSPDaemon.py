@@ -100,7 +100,8 @@ class LSPDaemon:
                     "resolveProvider": False,
                     "triggerCharacters": [".", "(", "<", '"', ":", " "]
                 },
-                "hoverProvider": True
+                "hoverProvider": True,
+                "documentSymbolProvider": True
             }
             self.send_response(stdout, msg_id, {"capabilities": capabilities})
 
@@ -113,6 +114,9 @@ class LSPDaemon:
             uri = text_doc.get("uri", "")
             text = text_doc.get("text", "")
             self.documents[uri] = text
+            if self.engine and text:
+                clean_p = uri.replace("file:///", "").replace("file://", "")
+                self.engine.parse_and_store_file(clean_p, text)
 
         elif method == "textDocument/didChange":
             text_doc = params.get("textDocument", {})
@@ -120,7 +124,18 @@ class LSPDaemon:
             changes = params.get("contentChanges", [])
             if changes:
                 # Full sync: last change has the complete text
-                self.documents[uri] = changes[-1].get("text", "")
+                full_txt = changes[-1].get("text", "")
+                self.documents[uri] = full_txt
+                if self.engine and full_txt:
+                    clean_p = uri.replace("file:///", "").replace("file://", "")
+                    self.engine.parse_and_store_file(clean_p, full_txt)
+
+        elif method == "textDocument/documentSymbol":
+            text_doc = params.get("textDocument", {})
+            uri = text_doc.get("uri", "")
+            doc_text = self.documents.get(uri, "")
+            symbols = self.compute_document_symbols(uri, doc_text)
+            self.send_response(stdout, msg_id, symbols)
 
         elif method == "textDocument/completion":
             text_doc = params.get("textDocument", {})
@@ -133,11 +148,36 @@ class LSPDaemon:
             items = self.compute_completions(uri, line_idx, char_idx, doc_text)
             self.send_response(stdout, msg_id, {"isIncomplete": False, "items": items})
 
+        elif method == "textDocument/hover":
+            text_doc = params.get("textDocument", {})
+            uri = text_doc.get("uri", "")
+            pos = params.get("position", {})
+            line_idx = pos.get("line", 0)
+            char_idx = pos.get("character", 0)
+
+            doc_text = self.documents.get(uri, "")
+            hover_res = self.compute_hover(uri, line_idx, char_idx, doc_text)
+            self.send_response(stdout, msg_id, hover_res)
+
         elif method == "shutdown":
             self.send_response(stdout, msg_id, None)
 
         elif method == "exit":
             sys.exit(0)
+
+    def compute_document_symbols(self, uri: str, doc_text: str) -> List[Dict[str, Any]]:
+        clean_path = uri.replace("file:///", "").replace("file://", "")
+        if not self.engine:
+            return []
+        sym_dict = self.engine.get_file_symbols(clean_path, doc_text)
+        lsp_symbols = []
+        for c in sym_dict.get("classes", []):
+            lsp_symbols.append({"name": c, "kind": 5, "detail": "class"})
+        for f in sym_dict.get("functions", []):
+            lsp_symbols.append({"name": f, "kind": 6, "detail": "function"})
+        for p in sym_dict.get("properties", []):
+            lsp_symbols.append({"name": p, "kind": 7, "detail": "property"})
+        return lsp_symbols
 
     def compute_completions(self, uri: str, line: int, char: int, doc_text: str) -> List[Dict[str, Any]]:
         target_obj = ""
@@ -180,6 +220,44 @@ class LSPDaemon:
             return lsp_items
 
         return []
+
+    def compute_hover(self, uri: str, line: int, char: int, doc_text: str) -> Optional[Dict[str, Any]]:
+        if not doc_text:
+            return None
+        lines = doc_text.splitlines()
+        if line < 0 or line >= len(lines):
+            return None
+        cur_line = lines[line]
+        if char < 0 or char > len(cur_line):
+            return None
+
+        # Extract word at char
+        start = char
+        while start > 0 and (cur_line[start - 1].isalnum() or cur_line[start - 1] == '_'):
+            start -= 1
+        end = char
+        while end < len(cur_line) and (cur_line[end].isalnum() or cur_line[end] == '_'):
+            end += 1
+        sym = cur_line[start:end].strip()
+        if not sym or sym.isdigit():
+            return None
+
+        if self.engine:
+            file_path = uri.replace("file:///", "").replace("file://", "")
+            info = self.engine.get_symbol_info(sym, file_path, doc_text, self.language)
+            if info:
+                title = info.get("title", sym)
+                doc = info.get("doc", "")
+                val = f"```{self.language}\n{title}\n```"
+                if doc:
+                    val += f"\n\n{doc}"
+                return {
+                    "contents": {
+                        "kind": "markdown",
+                        "value": val
+                    }
+                }
+        return None
 
 
 if __name__ == "__main__":

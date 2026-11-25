@@ -65,9 +65,10 @@ Rectangle {
 
     function formatTerminalHistory(raw) {
         if (!raw) return "";
-        var esc = escapeHtml(raw);
+        var clean = raw.replace(/\r\n/g, "\n").replace(/\r/g, "");
+        var esc = escapeHtml(clean);
         var purple = (typeof theme !== "undefined" && theme && theme.terminalPrompt) ? theme.terminalPrompt : "#a855f7";
-        var styled = esc.replace(/(PS [^&\r\n]+&gt;)/g, '<span style="color: ' + purple + '; font-weight: 500;">$1</span>');
+        var styled = esc.replace(/(PS [^&\r\n]+&gt;)/g, '<span style="color: ' + purple + '; font-weight: normal;">$1</span>');
         return "<pre style='margin: 0; padding: 0; font-family: inherit; font-size: inherit; white-space: pre-wrap; word-wrap: break-word; color: " + (theme ? theme.textPrimary : "#cccccc") + "; font-weight: normal;'>" + styled + "</pre>";
     }
 
@@ -112,7 +113,7 @@ Rectangle {
             return;
         }
 
-        var normalized = text.replace(/\r\r\n/g, "\n").replace(/\r\n/g, "\n");
+        var normalized = text.replace(/\r\n/g, "\n").replace(/\r/g, "");
         if (isSec) {
             root.pendingSecTerminalChunk += normalized;
             if (root.pendingSecTerminalChunk.length >= 2048) {

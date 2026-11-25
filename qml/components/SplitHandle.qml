@@ -14,12 +14,13 @@ Item {
     width: orientation === Qt.Horizontal ? thickness : undefined
     height: orientation === Qt.Vertical ? thickness : undefined
 
-    // Exact 1px divider line
+    // Exact 1px divider line with rounded ends
     Rectangle {
         id: line
         anchors.centerIn: parent
         width: root.orientation === Qt.Horizontal ? 1 : parent.width
         height: root.orientation === Qt.Vertical ? 1 : parent.height
+        radius: 0.5
         color: (mouseArea.containsMouse || mouseArea.pressed) ? root.hoverColor : root.dividerLineColor
     }
 

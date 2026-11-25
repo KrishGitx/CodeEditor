@@ -10,7 +10,7 @@ Rectangle {
     property int activeIndex: 0
     property bool isSplit: false
     property bool isMaximized: false
-    property var theme: null
+    property var theme: (typeof appTheme !== "undefined" && appTheme) ? appTheme : null
     property int iconThemeVersion: 0
 
     Connections {
@@ -36,12 +36,13 @@ Rectangle {
     height: 30
     color: theme ? theme.bgHeader : "#181818"
 
-    // Single bottom border line
+    // Single bottom border line with rounded ends
     Rectangle {
         anchors.bottom: parent.bottom
         anchors.left: parent.left
         anchors.right: parent.right
         height: 1
+        radius: 0.5
         color: theme ? theme.borderSubtle : "#282828"
     }
 
@@ -72,21 +73,26 @@ Rectangle {
                     readonly property bool isDirty: model.isDirty === true
                     readonly property bool isHovered: tabMa.containsMouse || closeTabMa.containsMouse
 
-                    // Right tab divider line
+                    // Right tab divider line with rounded ends
                     Rectangle {
                         anchors.right: parent.right
                         anchors.top: parent.top
+                        anchors.topMargin: 4
                         anchors.bottom: parent.bottom
+                        anchors.bottomMargin: 4
                         width: 1
+                        radius: 0.5
                         color: theme ? theme.borderSubtle : "#282828"
+                        visible: index !== root.activeIndex && (index + 1) !== root.activeIndex
                     }
 
-                    // Top active line
+                    // Top active line with rounded ends
                     Rectangle {
                         anchors.top: parent.top
                         anchors.left: parent.left
                         anchors.right: parent.right
                         height: 2
+                        radius: 1
                         color: theme ? theme.accent : "#0078d4"
                         visible: index === root.activeIndex
                     }
@@ -222,7 +228,7 @@ Rectangle {
             id: splitBtn
             width: 24
             height: 24
-            radius: 2
+            radius: (theme && theme.currentTheme === "glass") ? 6 : 2
             color: root.isSplit ? (theme ? theme.bgSurfaceActive : "#37373d") : (splitMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent")
 
             VectorIcon {
@@ -249,7 +255,7 @@ Rectangle {
             id: maxEditorBtn
             width: 24
             height: 24
-            radius: 2
+            radius: (theme && theme.currentTheme === "glass") ? 6 : 2
             color: root.isMaximized ? (theme ? theme.bgSurfaceActive : "#37373d") : (maxEditorMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent")
 
             VectorIcon {
@@ -283,6 +289,14 @@ Rectangle {
         modal: false
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        enter: Transition {
+            NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
+            NumberAnimation { property: "scale"; from: 0.95; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
+        }
+        exit: Transition {
+            NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 60; easing.type: Easing.InQuad }
+            NumberAnimation { property: "scale"; from: 1.0; to: 0.96; duration: 60; easing.type: Easing.InQuad }
+        }
 
         property int targetIndex: -1
         property string targetPath: ""

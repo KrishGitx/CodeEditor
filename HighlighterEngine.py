@@ -42,6 +42,12 @@ def load_themes():
                         "types": data.get("types", data.get("synType", "#e5c07b")),
                         "operators": data.get("operators", data.get("accent", "#56b6c2")),
                         "preprocessor": data.get("preprocessor", data.get("error", "#e06c75")),
+                        "paren": data.get("paren", "#ffd700"),
+                        "bracket": data.get("bracket", "#da70d6"),
+                        "brace": data.get("brace", "#179fff"),
+                        "angle": data.get("angle", "#4ec9b0"),
+                        "semicolon": data.get("semicolon", "#e5c07b"),
+                        "colon": data.get("colon", "#f97583"),
                         "current_line": data.get("current_line", data.get("synCurrentLine", "#181b24")),
                         "selection": data.get("selection", data.get("synSelection", "#264f78"))
                     }
@@ -51,13 +57,24 @@ def load_themes():
         except Exception as e:
             print(f"[HighlighterEngine] Error scanning theme dir {tdir}: {e}")
 
-    # Aliases
+    # Aliases & default fallback
     if "obsidian" in themes:
         themes["dark"] = themes["obsidian"]
     elif themes:
         first_theme = next(iter(themes.values()))
         themes["dark"] = first_theme
         themes["obsidian"] = first_theme
+    else:
+        themes["obsidian"] = {
+            "background": "#12141a", "foreground": "#e8ecf4",
+            "keywords": "#c678dd", "functions": "#61afef", "strings": "#98c379",
+            "numbers": "#d19a66", "comments": "#5c6478", "types": "#e5c07b",
+            "operators": "#56b6c2", "preprocessor": "#e06c75",
+            "paren": "#ffd700", "bracket": "#da70d6", "brace": "#179fff",
+            "angle": "#4ec9b0", "semicolon": "#e5c07b", "colon": "#f97583",
+            "current_line": "#181b24", "selection": "#264f78"
+        }
+        themes["dark"] = themes["obsidian"]
     return themes
 
 THEMES = load_themes()
@@ -130,6 +147,9 @@ class MultiLanguageHighlighter(QSyntaxHighlighter):
         self.language = "python"
         self.formats = {}
         self.unified_regex = None
+        self.dynamic_functions = set()
+        self.dynamic_types = set()
+        self.dynamic_properties = set()
         self._init_formats()
         self._build_language_regex("python")
 
@@ -281,24 +301,23 @@ class MultiLanguageHighlighter(QSyntaxHighlighter):
             return fmt
 
         t = self.current_theme
-        self.formats["keyword"] = make_fmt(t["keywords"], bold=False)
-        self.formats["function"] = make_fmt(t["functions"])
-        self.formats["string"] = make_fmt(t["strings"])
-        self.formats["number"] = make_fmt(t["numbers"])
-        self.formats["comment"] = make_fmt(t["comments"], italic=True)
-        self.formats["type"] = make_fmt(t["types"])
-        self.formats["operator"] = make_fmt(t["operators"])
-        self.formats["preprocessor"] = make_fmt(t["preprocessor"])
-        self.fmts_list = [
-            None,
-            self.formats["comment"],
-            self.formats["string"],
-            self.formats["keyword"],
-            self.formats["function"],
-            self.formats["number"],
-            self.formats["type"],
-            self.formats["preprocessor"]
-        ]
+        self.formats["keyword"] = make_fmt(t.get("keywords", "#c678dd"), bold=False)
+        self.formats["function"] = make_fmt(t.get("functions", "#61afef"))
+        self.formats["string"] = make_fmt(t.get("strings", "#98c379"))
+        self.formats["number"] = make_fmt(t.get("numbers", "#d19a66"))
+        self.formats["comment"] = make_fmt(t.get("comments", "#5c6478"), italic=True)
+        self.formats["type"] = make_fmt(t.get("types", "#e5c07b"))
+        self.formats["type2"] = self.formats["type"]
+        self.formats["property"] = make_fmt(t.get("properties") or "#7dd3fc")
+        self.formats["variable"] = make_fmt(t.get("variables") or "#9cdcfe")
+        self.formats["operator"] = make_fmt(t.get("operators", "#56b6c2"))
+        self.formats["preprocessor"] = make_fmt(t.get("preprocessor", "#e06c75"))
+        self.formats["paren"] = make_fmt(t.get("paren", "#ffd700"))
+        self.formats["bracket"] = make_fmt(t.get("bracket", "#da70d6"))
+        self.formats["brace"] = make_fmt(t.get("brace", "#179fff"))
+        self.formats["angle"] = make_fmt(t.get("angle", "#4ec9b0"))
+        self.formats["semicolon"] = make_fmt(t.get("semicolon", "#e5c07b"))
+        self.formats["colon"] = make_fmt(t.get("colon", "#f97583"))
 
     def set_theme(self, theme_name):
         normalized = theme_name.lower()
@@ -309,10 +328,57 @@ class MultiLanguageHighlighter(QSyntaxHighlighter):
             if self.document():
                 self.rehighlight()
 
+    def update_dynamic_symbols(self, symbols: dict):
+        if not symbols or not isinstance(symbols, dict):
+            return
+        changed = False
+        funcs = symbols.get("functions") or symbols.get("methods")
+        if funcs:
+            new_f = set(funcs)
+            if new_f != self.dynamic_functions:
+                self.dynamic_functions = new_f
+                changed = True
+        types = symbols.get("types") or symbols.get("classes")
+        if types:
+            new_t = set(types)
+            if new_t != self.dynamic_types:
+                self.dynamic_types = new_t
+                changed = True
+        props = symbols.get("properties") or symbols.get("variables") or symbols.get("fields")
+        if props:
+            new_p = set(props)
+            if new_p != self.dynamic_properties:
+                self.dynamic_properties = new_p
+                changed = True
+        if changed:
+            self._build_language_regex(self.language)
+            self.formatted_blocks.clear()
+            self.rehighlight()
+
     def _build_language_regex(self, lang):
         if lang == "text" or lang == "binary" or lang == "plain":
             self.unified_regex = None
             return
+
+        punct_pat = (
+            r"(?P<operator>->|=>|==|!=|<=|>=|\+\+|--|\+=|-=|\*=|/=|&&|\|\|)|"
+            r"(?P<paren>[()])|"
+            r"(?P<bracket>[\[\]])|"
+            r"(?P<brace>[{}])|"
+            r"(?P<angle>[<>])|"
+            r"(?P<semicolon>[;])|"
+            r"(?P<colon>[:])"
+        )
+
+        dyn_func_prefix = ""
+        if self.dynamic_functions:
+            dyn_func_prefix = r"\b(?:" + "|".join(re.escape(f) for f in sorted(self.dynamic_functions, key=len, reverse=True) if f) + r")\b|"
+        dyn_type_prefix = ""
+        if self.dynamic_types:
+            dyn_type_prefix = r"\b(?:" + "|".join(re.escape(t) for t in sorted(self.dynamic_types, key=len, reverse=True) if t) + r")\b|"
+        dyn_prop_prefix = ""
+        if self.dynamic_properties:
+            dyn_prop_prefix = r"\b(?:" + "|".join(re.escape(p) for p in sorted(self.dynamic_properties, key=len, reverse=True) if p) + r")\b|"
 
         # 1. Python
         if lang == "python":
@@ -321,14 +387,17 @@ class MultiLanguageHighlighter(QSyntaxHighlighter):
                 r"with|as|pass|break|continue|yield|lambda|global|nonlocal|raise|assert|"
                 r"async|await|None|True|False|is|in|not|and|or)\b"
             )
+            prop_pat = rf"(?P<property>{dyn_prop_prefix}(?<=\.)[A-Za-z_][A-Za-z0-9_]*\b)|"
             pattern = (
-                r"(#.*)|"                                         # 1: comment
-                r"(\"[^\"]*\"|'[^']*')|"                          # 2: string
-                rf"({kw})|"                                       # 3: keyword
-                r"(\b[A-Za-z_][A-Za-z0-9_]*(?=\s*\())|"          # 4: function
-                r"(\b\d+(?:\.\d+)?\b)|"                          # 5: number
-                r"(\b(?:self|cls|int|str|float|list|dict|set|tuple|bool|bytes)\b)|" # 6: type
-                r"(@[A-Za-z0-9_]+)"                              # 7: preprocessor/decorator
+                r"(?P<comment>#.*)|"
+                r"(?P<string>\"[^\"]*\"|'[^\']*')|"
+                rf"(?P<keyword>{kw})|"
+                rf"(?P<function>{dyn_func_prefix}\b[A-Za-z_][A-Za-z0-9_]*(?=\s*\())|"
+                r"(?P<number>\b\d+(?:\.\d+)?\b)|"
+                rf"(?P<type>{dyn_type_prefix}\b(?:self|cls|int|str|float|list|dict|set|tuple|bool|bytes|[A-Z][A-Za-z0-9_]*)\b)|"
+                + prop_pat +
+                r"(?P<preprocessor>@[A-Za-z0-9_]+)|"
+                r"(?P<variable>\b[a-z_][A-Za-z0-9_]*\b)|" + punct_pat
             )
             self.unified_regex = re.compile(pattern)
 
@@ -336,31 +405,27 @@ class MultiLanguageHighlighter(QSyntaxHighlighter):
         elif lang in ("c", "cpp", "csharp", "java"):
             kw = (
                 r"\b(?:struct|class|union|enum|typedef|const|static|extern|register|volatile|inline|"
-                r"virtual|override|public|private|protected|friend|namespace|using|template|typename|"
+                r"virtual|override|public|private|protected|internal|sealed|friend|namespace|using|template|typename|"
                 r"new|delete|if|else|switch|case|default|while|do|for|break|continue|return|goto|"
                 r"try|catch|throw|sizeof|decltype|constexpr|nullptr|this|package|import|interface|"
-                r"extends|implements|abstract|final|finally|synchronized|native|transient|var|async|await)\b"
+                r"extends|implements|abstract|final|finally|synchronized|native|transient|var|async|await|true|false|null)\b"
             )
             types = (
-                r"\b(?:int|float|double|char|void|long|short|unsigned|signed|bool|string|String|auto|"
-                r"std|vector|map|set|pair|unordered_map|unordered_set|queue|stack|"
-                r"size_t|int8_t|int16_t|int32_t|int64_t|uint8_t|uint16_t|uint32_t|uint64_t|"
-                r"cout|cin|endl|cerr|printf|scanf|malloc|free|memcpy|memset|NULL|List|Dictionary|"
-                r"ArrayList|HashMap|HashSet|System|Console|Object|Boolean|Integer|Double|"
-                r"MonoBehaviour|ScriptableObject|GameObject|Transform|RectTransform|Component|"
-                r"Vector2|Vector3|Vector4|Quaternion|Matrix4x4|Color|Color32|Mathf|Bounds|Rect|"
-                r"Ray|RaycastHit|RaycastHit2D|Rigidbody|Rigidbody2D|Collider|Collider2D|BoxCollider|"
-                r"Camera|Light|AudioSource|AudioClip|Renderer|MeshRenderer|MeshFilter|Material|Shader|"
-                r"Texture|Texture2D|Sprite|SpriteRenderer|Canvas|Time|Input|Debug)\b"
+                rf"{dyn_type_prefix}\b(?:int|float|double|char|void|long|short|byte|sbyte|decimal|unsigned|signed|bool|string|auto|"
+                r"object|std|size_t|int8_t|int16_t|int32_t|int64_t|uint8_t|uint16_t|uint32_t|uint64_t|[A-Z][A-Za-z0-9_]*)\b"
             )
+            prop_pat = rf"(?P<property>{dyn_prop_prefix}(?<=\.)[A-Za-z_][A-Za-z0-9_]*\b)|"
             pattern = (
-                r"(//.*)|"                                        # 1: comment
-                r"(\"[^\"]*\"|'[^']*')|"                          # 2: string
-                rf"({kw})|"                                       # 3: keyword
-                r"(\b[A-Za-z_][A-Za-z0-9_]*(?=\s*\())|"          # 4: function
-                r"(\b\d+(?:\.\d+)?[fFlLuU]?\b)|"                  # 5: number
-                rf"({types})|"                                    # 6: type
-                r"(#[a-zA-Z_]\w*)"                                # 7: preprocessor
+                r"(?P<comment>//.*)|"
+                r"(?P<string>\"[^\"]*\"|'[^\']*')|"
+                rf"(?P<keyword>{kw})|"
+                r"(?P<type>(?<=\bnew\s)[A-Z][A-Za-z0-9_]*\b)|"
+                rf"(?P<function>{dyn_func_prefix}\b[A-Za-z_][A-Za-z0-9_]*(?=\s*(?:<[^;\n\(\)]*>\s*)?\())|"
+                r"(?P<number>\b\d+(?:\.\d+)?[fFlLuU]?\b)|"
+                rf"(?P<type2>{types})|"
+                + prop_pat +
+                r"(?P<preprocessor>#[a-zA-Z_]\w*)|"
+                r"(?P<variable>\b[a-z_][A-Za-z0-9_]*\b)|" + punct_pat
             )
             self.unified_regex = re.compile(pattern)
 
@@ -382,18 +447,20 @@ class MultiLanguageHighlighter(QSyntaxHighlighter):
                 r"Button|CheckBox|RadioButton|Switch|Slider|ProgressBar|BusyIndicator)\b"
             )
             types = (
-                r"\b(?:string|number|boolean|any|unknown|never|void|object|Promise|Array|Record|"
-                r"Map|Set|String|Number|Boolean|Object|Math|JSON|Date|RegExp|console|document|window|"
-                r"int|real|double|bool|url|color|var|point|size|rect|font|vector2d|vector3d|vector4d|matrix4x4|Qt)\b"
+                rf"{dyn_type_prefix}\b(?:string|number|boolean|any|unknown|never|void|object|console|document|window|"
+                r"int|real|double|bool|url|color|var|point|size|rect|font|vector2d|vector3d|vector4d|matrix4x4|[A-Z][A-Za-z0-9_]*)\b"
             )
+            prop_pat = rf"(?P<property>{dyn_prop_prefix}(?<=\.)[A-Za-z_][A-Za-z0-9_]*\b)|"
             pattern = (
-                r"(//.*)|"                                        # 1: comment
-                r"(\"[^\"]*\"|'[^']*'|`[^`]*`)|"                  # 2: string
-                rf"({kw})|"                                       # 3: keyword
-                r"(\b[A-Za-z_][A-Za-z0-9_]*(?=\s*[\(:]))|"       # 4: function
-                r"(\b\d+(?:\.\d+)?\b)|"                          # 5: number
-                rf"({types})|"                                    # 6: type
-                r"(@[A-Za-z0-9_]+)"                              # 7: decorator
+                r"(?P<comment>//.*)|"
+                r"(?P<string>\"[^\"]*\"|'[^\']*'|`[^`]*`)|"
+                rf"(?P<keyword>{kw})|"
+                rf"(?P<function>{dyn_func_prefix}\b[A-Za-z_][A-Za-z0-9_]*(?=\s*(?:<[^;\n\(\)]*>\s*)?\())|"
+                r"(?P<number>\b\d+(?:\.\d+)?\b)|"
+                rf"(?P<type>{types})|"
+                + prop_pat +
+                r"(?P<preprocessor>@[A-Za-z0-9_]+)|"
+                r"(?P<variable>\b[a-z_][A-Za-z0-9_]*\b)|" + punct_pat
             )
             self.unified_regex = re.compile(pattern)
 
@@ -403,16 +470,19 @@ class MultiLanguageHighlighter(QSyntaxHighlighter):
                 r"\b(?:fn|let|mut|if|else|while|loop|for|in|match|return|break|continue|"
                 r"struct|enum|trait|impl|type|pub|mod|use|as|crate|super|self|Self|"
                 r"const|static|unsafe|async|await|dyn|where|true|false|Some|None|Ok|Err|"
-                r"i8|i16|i32|i64|i128|isize|u8|u16|u32|u64|u128|usize|f32|f64|bool|char|str|String|Vec)\b"
+                r"i8|i16|i32|i64|i128|isize|u8|u16|u32|u64|u128|usize|f32|f64|bool|char|str)\b"
             )
+            prop_pat = rf"(?P<property>{dyn_prop_prefix}(?<=\.)[A-Za-z_][A-Za-z0-9_]*\b)|"
             pattern = (
-                r"(//.*)|"                                        # 1: comment
-                r"(\"[^\"]*\"|'[^']*')|"                          # 2: string
-                rf"({kw})|"                                       # 3: keyword
-                r"(\b[A-Za-z_][A-Za-z0-9_]*(?=\s*[\(!]))|"       # 4: function
-                r"(\b\d+(?:\.\d+)?\b)|"                          # 5: number
-                r"(\b(?:Option|Result|String|Vec|Box|Rc|Arc)\b)|" # 6: type
-                r"(#!?\[.*?\])"                                   # 7: preprocessor
+                r"(?P<comment>//.*)|"
+                r"(?P<string>\"[^\"]*\"|'[^\']*')|"
+                rf"(?P<keyword>{kw})|"
+                rf"(?P<function>{dyn_func_prefix}\b[A-Za-z_][A-Za-z0-9_]*(?=\s*(?:<[^;\n\(\)]*>\s*)?[\(!]))|"
+                r"(?P<number>\b\d+(?:\.\d+)?\b)|"
+                rf"(?P<type>{dyn_type_prefix}\b[A-Z][A-Za-z0-9_]*\b)|"
+                + prop_pat +
+                r"(?P<preprocessor>#!?\[.*?\])|"
+                r"(?P<variable>\b[a-z_][A-Za-z0-9_]*\b)|" + punct_pat
             )
             self.unified_regex = re.compile(pattern)
 
@@ -423,47 +493,51 @@ class MultiLanguageHighlighter(QSyntaxHighlighter):
                 r"for|range|switch|case|default|select|go|defer|chan|map|make|new|len|cap|"
                 r"append|true|false|nil|iota|int|int64|float64|string|bool|byte|error)\b"
             )
+            prop_pat = rf"(?P<property>{dyn_prop_prefix}(?<=\.)[A-Za-z_][A-Za-z0-9_]*\b)|"
             pattern = (
-                r"(//.*)|"                                        # 1: comment
-                r"(\"[^\"]*\"|`[^`]*`|'[^']*')|"                  # 2: string
-                rf"({kw})|"                                       # 3: keyword
-                r"(\b[A-Za-z_][A-Za-z0-9_]*(?=\s*\())|"          # 4: function
-                r"(\b\d+(?:\.\d+)?\b)"                            # 5: number
+                r"(?P<comment>//.*)|"
+                r"(?P<string>\"[^\"]*\"|`[^`]*`|'[^\']*')|"
+                rf"(?P<keyword>{kw})|"
+                r"(?P<function>\b[A-Za-z_][A-Za-z0-9_]*(?=\s*\())|"
+                r"(?P<number>\b\d+(?:\.\d+)?\b)|"
+                rf"(?P<type>{dyn_type_prefix}\b[A-Z][A-Za-z0-9_]*\b)|"
+                + prop_pat +
+                r"(?P<variable>\b[a-z_][A-Za-z0-9_]*\b)|" + punct_pat
             )
             self.unified_regex = re.compile(pattern)
 
         # 6. HTML / XML
         elif lang in ("html", "xml"):
             pattern = (
-                r"(<!--.*?-->)|"                                  # 1: comment
-                r"(\"[^\"]*\"|'[^']*')|"                          # 2: string
-                r"(</?[a-zA-Z0-9_-]+)|"                           # 3: keyword (tag)
-                r"(\b[a-zA-Z0-9_-]+(?=\=))|"                      # 4: attribute
-                r"(\b\d+\b)|"                                     # 5: number
-                r"(&[a-zA-Z0-9#]+;)|"                             # 6: entity
-                r"(<!DOCTYPE.*?>)"                                # 7: doctype
+                r"(?P<comment><!--.*?-->)|"
+                r"(?P<string>\"[^\"]*\"|'[^\']*')|"
+                r"(?P<keyword></?[a-zA-Z0-9_-]+)|"
+                r"(?P<function>\b[a-zA-Z0-9_-]+(?=\=))|"
+                r"(?P<number>\b\d+\b)|"
+                r"(?P<type>&[a-zA-Z0-9#]+;)|"
+                r"(?P<preprocessor><!DOCTYPE.*?>)|" + punct_pat
             )
             self.unified_regex = re.compile(pattern)
 
         # 7. CSS / SCSS
         elif lang in ("css", "scss"):
             pattern = (
-                r"(/\*.*?\*/)|"                                   # 1: comment
-                r"(\"[^\"]*\"|'[^']*')|"                          # 2: string
-                r"(\b[a-zA-Z0-9_-]+(?=\s*:))|"                    # 3: property (keyword)
-                r"(#[a-zA-Z0-9_-]+|\.[a-zA-Z0-9_-]+)|"            # 4: selector (function)
-                r"(\b\d+(?:px|em|rem|%|vh|vw|s|ms|pt)?\b)"        # 5: number
+                r"(?P<comment>/\*.*?\*/)|"
+                r"(?P<string>\"[^\"]*\"|'[^\']*')|"
+                r"(?P<keyword>\b[a-zA-Z0-9_-]+(?=\s*:))|"
+                r"(?P<function>#[a-zA-Z0-9_-]+|\.[a-zA-Z0-9_-]+)|"
+                r"(?P<number>\b\d+(?:px|em|rem|%|vh|vw|s|ms|pt)?\b)|" + punct_pat
             )
             self.unified_regex = re.compile(pattern)
 
         # 8. JSON / YAML / TOML
         elif lang in ("json", "yaml", "toml"):
             pattern = (
-                r"(#.*)|"                                         # 1: comment
-                r"(\"[^\"]*\"|'[^']*')|"                          # 2: string
-                r"(\b(?:true|false|null)\b)|"                     # 3: keyword
-                r"(\"[^\"]+\"\s*(?=:))|"                          # 4: key
-                r"(\b\d+(?:\.\d+)?\b)"                            # 5: number
+                r"(?P<comment>#.*)|"
+                r"(?P<string>\"[^\"]*\"|'[^\']*')|"
+                r"(?P<keyword>\b(?:true|false|null)\b)|"
+                r"(?P<function>\"[^\"]+\"\s*(?=:))|"
+                r"(?P<number>\b\d+(?:\.\d+)?\b)|" + punct_pat
             )
             self.unified_regex = re.compile(pattern)
 
@@ -476,11 +550,11 @@ class MultiLanguageHighlighter(QSyntaxHighlighter):
                 r"LIKE|IS|AS|UNION|ALL|DISTINCT|COUNT|SUM|AVG|MIN|MAX|VARCHAR|INT|TEXT|BOOLEAN)\b"
             )
             pattern = (
-                r"(--.*)|"                                        # 1: comment
-                r"(\"[^\"]*\"|'[^']*')|"                          # 2: string
-                rf"({kw})|"                                       # 3: keyword
-                r"(\b[A-Za-z_][A-Za-z0-9_]*(?=\s*\())|"          # 4: function
-                r"(\b\d+(?:\.\d+)?\b)"                            # 5: number
+                r"(?P<comment>--.*)|"
+                r"(?P<string>\"[^\"]*\"|'[^\']*')|"
+                rf"(?P<keyword>{kw})|"
+                r"(?P<function>\b[A-Za-z_][A-Za-z0-9_]*(?=\s*\())|"
+                r"(?P<number>\b\d+(?:\.\d+)?\b)|" + punct_pat
             )
             self.unified_regex = re.compile(pattern, re.IGNORECASE)
 
@@ -488,35 +562,35 @@ class MultiLanguageHighlighter(QSyntaxHighlighter):
         elif lang in ("bash", "powershell", "batch", "shell"):
             kw = r"\b(?:if|else|elif|fi|for|in|while|do|done|case|esac|function|echo|exit|set|export)\b"
             pattern = (
-                r"((?:#|::|REM\s).*)|"                            # 1: comment
-                r"(\"[^\"]*\"|'[^']*')|"                          # 2: string
-                rf"({kw})|"                                       # 3: keyword
-                r"(\b[A-Za-z_][A-Za-z0-9_]*(?=\s*\())|"          # 4: function
-                r"(\b\d+\b)|"                                     # 5: number
-                r"(\$[a-zA-Z0-9_]+|\%[a-zA-Z0-9_]+\%)"           # 6: variable
+                r"(?P<comment>(?:#|::|REM\s).*)|"
+                r"(?P<string>\"[^\"]*\"|'[^\']*')|"
+                rf"(?P<keyword>{kw})|"
+                r"(?P<function>\b[A-Za-z_][A-Za-z0-9_]*(?=\s*\())|"
+                r"(?P<number>\b\d+\b)|"
+                r"(?P<type>\$[a-zA-Z0-9_]+|\%[a-zA-Z0-9_]+\%)|" + punct_pat
             )
             self.unified_regex = re.compile(pattern)
 
         # 11. Markdown
         elif lang == "markdown":
             pattern = (
-                r"(<!--.*?-->)|"                                  # 1: comment
-                r"(`[^`]*`)|"                                     # 2: inline code (string)
-                r"(^#+.*)|"                                       # 3: headers (keyword)
-                r"(\[.*?\]\(.*?\))|"                              # 4: link (func)
-                r"(\b\d+\b)|"                                     # 5: number
-                r"(\*\*.*?\*\*|\*.*?\*)"                          # 6: bold/italic
+                r"(?P<comment><!--.*?-->)|"
+                r"(?P<string>`[^`]*`)|"
+                r"(?P<keyword>^#+.*)|"
+                r"(?P<function>\[.*?\]\(.*?\))|"
+                r"(?P<number>\b\d+\b)|"
+                r"(?P<type>\*\*.*?\*\*|\*.*?\*)|" + punct_pat
             )
             self.unified_regex = re.compile(pattern)
 
         # Fallback Generic
         else:
             pattern = (
-                r"((?:#|//).*)|"                                  # 1: comment
-                r"(\"[^\"]*\"|'[^']*')|"                          # 2: string
-                r"(\b(?:function|class|return|if|else|for|while)\b)|" # 3: keyword
-                r"(\b[A-Za-z_][A-Za-z0-9_]*(?=\s*\())|"          # 4: function
-                r"(\b\d+\b)"                                      # 5: number
+                r"(?P<comment>(?:#|//).*)|"
+                r"(?P<string>\"[^\"]*\"|'[^\']*')|"
+                r"(?P<keyword>\b(?:function|class|return|if|else|for|while)\b)|"
+                r"(?P<function>\b[A-Za-z_][A-Za-z0-9_]*(?=\s*\())|"
+                r"(?P<number>\b\d+\b)|" + punct_pat
             )
             self.unified_regex = re.compile(pattern)
 
@@ -667,11 +741,13 @@ class MultiLanguageHighlighter(QSyntaxHighlighter):
         if end_pos <= start_pos or not self.unified_regex:
             return
         sub_str = full_text[start_pos:end_pos]
-        fmts = self.fmts_list
+        fmts = self.formats
         set_fmt = self.setFormat
 
         for m in self.unified_regex.finditer(sub_str):
-            idx = m.lastindex
-            if idx and idx < len(fmts) and fmts[idx]:
-                s_m, e_m = m.span(idx)
-                set_fmt(start_pos + s_m, e_m - s_m, fmts[idx])
+            grp = m.lastgroup
+            if grp:
+                fmt = fmts.get(grp)
+                if fmt:
+                    s_m, e_m = m.span(grp)
+                    set_fmt(start_pos + s_m, e_m - s_m, fmt)

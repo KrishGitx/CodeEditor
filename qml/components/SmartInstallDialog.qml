@@ -35,6 +35,8 @@ Rectangle {
     // Explicit states: "ready", "analyzing", "single_command", "complex_setup", "cannot_resolve", "ai_unavailable", "installing", "post_install_analyzing", "fix_available", "manual_installation_required", "retrying", "retry_failed", "success", "failed"
     property string dialogState: "ready"
     property bool isInstalling: false
+    property bool isBackgrounded: false
+    property int downloadPercentage: 0
     property string statusMessage: ""
     property string installLogs: ""
 
@@ -127,6 +129,7 @@ Rectangle {
         ignoreUnknownSignals: true
 
         function onSmartInstallAnalysisStarted(name) {
+            root.isInstalling = false;
             root.setDialogState("analyzing");
             root.statusMessage = "AI is investigating the failure and available environment...";
         }
@@ -152,17 +155,48 @@ Rectangle {
                 }
                 root.statusMessage = msg;
                 root.installLogs += (msg + "\n");
+
+                // Parse download/install percentage progress from CLI outputs (winget, curl, dotnet, etc.)
+                if (msg) {
+                    var pctMatch = msg.match(/([0-9]{1,3})%/);
+                    if (pctMatch) {
+                        var parsedPct = parseInt(pctMatch[1]);
+                        if (parsedPct >= 0 && parsedPct <= 100) {
+                            root.downloadPercentage = parsedPct;
+                        }
+                    }
+                }
             }
         }
 
         function onSmartInstallPostInstallVerified(name, status, msg, retryAct, fp, lang) {
             root.isInstalling = false;
+            root.downloadPercentage = 100;
             root.statusMessage = msg;
             root.installLogs += (msg + "\n");
+
+            if (root.isBackgrounded) {
+                if (typeof mainWindow !== "undefined" && mainWindow && mainWindow.showNotification) {
+                    mainWindow.showNotification(
+                        (status === "success" ? "Smart Install verified: '" : "Smart Install notice for '") + (root.toolName || name) + "'.",
+                        status === "success" ? "info" : "warning",
+                        "Smart Install",
+                        9000,
+                        "View Details",
+                        function() {
+                            root.isBackgrounded = false;
+                            root.isOpen = true;
+                        }
+                    );
+                }
+            }
 
             if (status === "success") {
                 root.installationSucceeded = true;
                 root.verificationSucceeded = true;
+                if (typeof mainWindow !== "undefined" && mainWindow && mainWindow.reloadWindow) {
+                    mainWindow.reloadWindow();
+                }
                 root.setDialogState("retrying");
                 var act = root.retryAction || retryAct;
                 var targetFp = root.targetFilePath || fp;
@@ -186,10 +220,30 @@ Rectangle {
 
         function onSmartInstallCompleted(name, success, msg, retryAct) {
             root.isInstalling = false;
+            if (success) root.downloadPercentage = 100;
             root.statusMessage = msg;
             root.installLogs += (msg + "\n");
 
+            if (root.isBackgrounded) {
+                if (typeof mainWindow !== "undefined" && mainWindow && mainWindow.showNotification) {
+                    mainWindow.showNotification(
+                        (success ? "Smart Install completed: '" : "Smart Install error for '") + (root.toolName || name) + "'.",
+                        success ? "info" : "warning",
+                        "Smart Install",
+                        9000,
+                        "View Details",
+                        function() {
+                            root.isBackgrounded = false;
+                            root.isOpen = true;
+                        }
+                    );
+                }
+            }
+
             if (success) {
+                if (typeof mainWindow !== "undefined" && mainWindow && mainWindow.reloadWindow) {
+                    mainWindow.reloadWindow();
+                }
                 if (root.dialogState !== "retrying" && root.dialogState !== "success") {
                     root.setDialogState("retrying");
                     var act = root.retryAction || retryAct;
@@ -290,9 +344,9 @@ Rectangle {
         width: Math.min(640, Math.max(480, parent.width - 32))
         height: Math.min(520, Math.max(380, parent.height - 48))
         anchors.centerIn: parent
-        radius: 8
-        color: theme ? theme.bgSurface : "#1e1e1e"
-        border.color: theme ? theme.borderNormal : "#333333"
+        radius: (theme && theme.currentTheme === "glass") ? 10 : 8
+        color: (theme && theme.currentTheme === "glass") ? theme.bgPopup : (theme ? theme.bgSurface : "#1e1e1e")
+        border.color: (theme && theme.currentTheme === "glass") ? "#40ffffff" : (theme ? theme.borderNormal : "#333333")
         border.width: 1
         clip: true
 
@@ -384,13 +438,42 @@ Rectangle {
                     }
                 }
 
+                // Run in Background / Minimize Button
+                Rectangle {
+                    width: 24
+                    height: 24
+                    radius: 12
+                    color: bgBtnMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent"
+                    visible: root.isInstalling || root.dialogState === "installing" || root.dialogState === "executing" || root.dialogState === "analyzing" || root.dialogState === "retrying"
+
+                    VectorIcon {
+                        anchors.centerIn: parent
+                        name: "minimize"
+                        size: 10
+                        color: theme ? theme.textMuted : "#888888"
+                    }
+
+                    MouseArea {
+                        id: bgBtnMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            root.isBackgrounded = true;
+                            root.isOpen = false;
+                            if (typeof mainWindow !== "undefined" && mainWindow && mainWindow.showNotification) {
+                                mainWindow.showNotification("Smart Install is continuing in the background for '" + (root.toolName || "package") + "'.", "info", "Smart Install", 5000);
+                            }
+                        }
+                    }
+                }
+
                 // Close Button
                 Rectangle {
                     width: 24
                     height: 24
                     radius: 12
                     color: closeMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent"
-                    visible: !root.isInstalling && root.dialogState !== "retrying"
 
                     VectorIcon {
                         anchors.centerIn: parent
@@ -405,8 +488,16 @@ Rectangle {
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
-                            root.isOpen = false;
-                            root.cancelled();
+                            if (root.isInstalling || root.dialogState === "installing" || root.dialogState === "executing" || root.dialogState === "retrying") {
+                                root.isBackgrounded = true;
+                                root.isOpen = false;
+                                if (typeof mainWindow !== "undefined" && mainWindow && mainWindow.showNotification) {
+                                    mainWindow.showNotification("Smart Install minimized to background.", "info", "Smart Install", 4000);
+                                }
+                            } else {
+                                root.isOpen = false;
+                                root.cancelled();
+                            }
                         }
                     }
                 }
@@ -424,7 +515,7 @@ Rectangle {
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                visible: (root.dialogState === "ready" && root.recoveryPlan.length === 0 && root.recoverySessionId.length === 0) || root.dialogState === "analyzing"
+                visible: (root.dialogState === "analyzing" || (root.dialogState === "ready" && root.recoveryPlan.length === 0 && root.recoverySessionId.length === 0)) && !root.isInstalling && root.dialogState !== "installing" && root.dialogState !== "executing" && root.dialogState !== "verifying" && root.dialogState !== "post_install_analyzing" && root.dialogState !== "success" && root.dialogState !== "completed" && root.dialogState !== "failed"
                 spacing: 16
 
                 Rectangle {
@@ -1619,7 +1710,7 @@ Rectangle {
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                visible: root.dialogState === "installing" || root.dialogState === "executing" || root.dialogState === "verifying" || root.dialogState === "post_install_analyzing" || root.dialogState === "success" || root.dialogState === "completed" || root.dialogState === "failed" || root.isInstalling
+                visible: root.dialogState !== "analyzing" && root.dialogState !== "ready" && (root.dialogState === "installing" || root.dialogState === "executing" || root.dialogState === "verifying" || root.dialogState === "post_install_analyzing" || root.dialogState === "success" || root.dialogState === "completed" || root.dialogState === "failed" || root.isInstalling)
                 spacing: 8
 
                 // Status banner
@@ -1663,6 +1754,68 @@ Rectangle {
                             color: (root.dialogState === "success" || root.dialogState === "completed") ? "#34d399" : ((root.dialogState === "failed") ? "#f87171" : (theme ? theme.textBright : "#ffffff"))
                             font.pixelSize: 11
                             font.bold: true
+                        }
+                    }
+                }
+
+                // Active Download Progress Indicator (ONLY visible when actually downloading packages)
+                Rectangle {
+                    Layout.fillWidth: true
+                    property bool isDownloading: (root.downloadPercentage > 0 && root.downloadPercentage < 100) ||
+                                                 (root.statusMessage && /downloading|fetching|bytes/i.test(root.statusMessage)) ||
+                                                 (root.installLogs && /downloading\s+https?:\/\/|\bdownloading\b|\bfetching\b/i.test(root.installLogs.slice(-300)))
+                    height: (isDownloading && (root.isInstalling || root.dialogState === "installing" || root.dialogState === "executing")) ? 22 : 0
+                    visible: height > 0
+                    color: "transparent"
+                    clip: true
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        spacing: 3
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Text {
+                                text: root.downloadPercentage > 0 ? ("Downloading: " + root.downloadPercentage + "%") : "Downloading package in progress..."
+                                color: "#38bdf8"
+                                font.pixelSize: 10
+                                font.bold: true
+                            }
+                            Item { Layout.fillWidth: true }
+                            Text {
+                                visible: root.downloadPercentage > 0
+                                text: root.downloadPercentage + "%"
+                                color: "#38bdf8"
+                                font.pixelSize: 10
+                                font.bold: true
+                            }
+                        }
+
+                        // Progress Track
+                        Rectangle {
+                            Layout.fillWidth: true
+                            height: 4
+                            radius: 2
+                            color: theme ? theme.bgPanel : "#1a1a1a"
+                            clip: true
+
+                            // Determinate or Indeterminate Fill
+                            Rectangle {
+                                id: progressBarFill
+                                height: parent.height
+                                radius: 2
+                                width: root.downloadPercentage > 0 ? (parent.width * (root.downloadPercentage / 100.0)) : (parent.width * 0.35)
+                                color: "#38bdf8"
+
+                                // Indeterminate animation when no exact % is reported
+                                NumberAnimation on x {
+                                    running: (root.isInstalling || root.dialogState === "installing" || root.dialogState === "executing") && root.downloadPercentage === 0
+                                    from: -progressBarFill.width
+                                    to: progressBarFill.parent ? progressBarFill.parent.width : 300
+                                    duration: 1200
+                                    loops: Animation.Infinite
+                                }
+                            }
                         }
                     }
                 }
@@ -2051,6 +2204,47 @@ Rectangle {
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
                             root.isOpen = false;
+                        }
+                    }
+                }
+
+                // Optional Reload Window Button (on successful installation)
+                Rectangle {
+                    width: 110
+                    height: 28
+                    radius: 3
+                    color: reloadMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#333333") : (theme ? theme.bgSurface : "#252526")
+                    border.color: theme ? theme.borderSubtle : "#444444"
+                    border.width: 1
+                    visible: root.dialogState === "success" || root.dialogState === "completed"
+
+                    Row {
+                        anchors.centerIn: parent
+                        spacing: 5
+                        VectorIcon {
+                            anchors.verticalCenter: parent.verticalCenter
+                            name: "refresh"
+                            size: 11
+                            color: theme ? theme.textPrimary : "#cccccc"
+                        }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "Reload Window"
+                            color: theme ? theme.textPrimary : "#cccccc"
+                            font.pixelSize: 11
+                        }
+                    }
+
+                    MouseArea {
+                        id: reloadMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            root.isOpen = false;
+                            if (typeof mainWindow !== "undefined" && mainWindow && mainWindow.reloadWindow) {
+                                mainWindow.reloadWindow();
+                            }
                         }
                     }
                 }

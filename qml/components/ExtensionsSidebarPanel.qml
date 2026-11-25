@@ -58,6 +58,9 @@ Rectangle {
 
     Component.onCompleted: {
         refreshExtensions();
+        if (typeof extensionManager !== "undefined" && extensionManager && extensionManager.search_open_vsx) {
+            extensionManager.search_open_vsx("");
+        }
     }
 
     Connections {
@@ -422,14 +425,22 @@ Rectangle {
                     filtered.push(ext);
                 }
 
-                // If searching in "all", also append Open VSX online results not already in local list
-                if (cat === "all" && q.length > 0) {
+                // If in "all", also include VS Code compatible Open VSX extensions not already locally installed
+                if (cat === "all") {
                     var vsxList = root.openVsxExtensions || [];
                     for (var j = 0; j < vsxList.length; j++) {
                         var vExt = Object.assign({}, vsxList[j]);
                         var vKey = (vExt.id || "").toLowerCase();
                         var vInst = Boolean(installedMap[vKey]) || ((typeof extensionManager !== "undefined" && extensionManager && extensionManager.is_extension_installed) ? extensionManager.is_extension_installed(vExt.id) : false);
                         if (!vInst) {
+                            if (q.length > 0) {
+                                var vName = (vExt.name || "").toLowerCase();
+                                var vDesc = (vExt.description || "").toLowerCase();
+                                var vAuth = (vExt.author || "").toLowerCase();
+                                if (vName.indexOf(q) === -1 && vDesc.indexOf(q) === -1 && vAuth.indexOf(q) === -1) {
+                                    continue;
+                                }
+                            }
                             filtered.push(vExt);
                         }
                     }

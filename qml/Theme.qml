@@ -90,6 +90,41 @@ QtObject {
     property string shortcutMultiCursor: "Ctrl+D"
     property string shortcutAddCursor: "Alt+Click"
 
+    property Timer autoSaveTimer: Timer {
+        id: autoSaveTimer
+        interval: 100
+        repeat: false
+        onTriggered: root.saveSettings()
+    }
+
+    onShortcutNewFileChanged: autoSaveTimer.restart()
+    onShortcutOpenFileChanged: autoSaveTimer.restart()
+    onShortcutOpenFolderChanged: autoSaveTimer.restart()
+    onShortcutSaveChanged: autoSaveTimer.restart()
+    onShortcutSaveAsChanged: autoSaveTimer.restart()
+    onShortcutCloseTabChanged: autoSaveTimer.restart()
+    onShortcutFindChanged: autoSaveTimer.restart()
+    onShortcutReplaceChanged: autoSaveTimer.restart()
+    onShortcutRunChanged: autoSaveTimer.restart()
+    onShortcutToggleExplorerChanged: autoSaveTimer.restart()
+    onShortcutToggleTerminalChanged: autoSaveTimer.restart()
+    onShortcutFormatChanged: autoSaveTimer.restart()
+    onShortcutZenModeChanged: autoSaveTimer.restart()
+    onShortcutSettingsChanged: autoSaveTimer.restart()
+    onShortcutToggleAIChanged: autoSaveTimer.restart()
+    onShortcutToggleMusicChanged: autoSaveTimer.restart()
+    onShortcutCommentChanged: autoSaveTimer.restart()
+    onShortcutWhiteboardChanged: autoSaveTimer.restart()
+    onShortcutQuickOpenChanged: autoSaveTimer.restart()
+    onShortcutGoToLineChanged: autoSaveTimer.restart()
+    onShortcutRenameSymbolChanged: autoSaveTimer.restart()
+    onShortcutUndoChanged: autoSaveTimer.restart()
+    onShortcutRedoChanged: autoSaveTimer.restart()
+    onShortcutCopyChanged: autoSaveTimer.restart()
+    onShortcutPasteChanged: autoSaveTimer.restart()
+    onShortcutMultiCursorChanged: autoSaveTimer.restart()
+    onShortcutAddCursorChanged: autoSaveTimer.restart()
+
     Component.onCompleted: {
         root.refreshAvailableThemes();
         if (typeof settingsBackend !== "undefined" && settingsBackend) {
@@ -218,10 +253,10 @@ QtObject {
     property color bgSurfaceActive: (initialThemeObj && initialThemeObj.bgSurfaceActive) ? initialThemeObj.bgSurfaceActive : "#434c5e"
     property color bgSelected: (initialThemeObj && initialThemeObj.bgSelected) ? initialThemeObj.bgSelected : "#434c5e"
     property color bgInput: (initialThemeObj && initialThemeObj.bgInput) ? initialThemeObj.bgInput : "#2e3440"
-    property color bgPopup: (initialThemeObj && initialThemeObj.bgPopup) ? initialThemeObj.bgPopup : "#2e3440"
+    property color bgPopup: (initialThemeObj && initialThemeObj.bgPopup && initialThemeObj.bgPopup !== "#130F15" && initialThemeObj.bgPopup !== "#000000") ? initialThemeObj.bgPopup : "#221e25"
 
-    property color borderSubtle: (initialThemeObj && initialThemeObj.borderSubtle) ? initialThemeObj.borderSubtle : "#3b4252"
-    property color borderNormal: (initialThemeObj && initialThemeObj.borderNormal) ? initialThemeObj.borderNormal : "#434c5e"
+    property color borderSubtle: (initialThemeObj && initialThemeObj.borderSubtle && initialThemeObj.borderSubtle !== "#00FFFFFF" && !initialThemeObj.borderSubtle.startsWith("#00")) ? initialThemeObj.borderSubtle : "#3b4252"
+    property color borderNormal: (initialThemeObj && initialThemeObj.borderNormal && initialThemeObj.borderNormal !== "#00FFFFFF" && !initialThemeObj.borderNormal.startsWith("#00")) ? initialThemeObj.borderNormal : "#4a4a52"
     property color borderFocus: (initialThemeObj && initialThemeObj.borderFocus) ? initialThemeObj.borderFocus : "#88c0d0"
 
     property color textPrimary: (initialThemeObj && initialThemeObj.textPrimary) ? initialThemeObj.textPrimary : "#d8dee9"

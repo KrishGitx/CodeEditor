@@ -27,9 +27,9 @@ Rectangle {
 
     width: isTabMode ? undefined : 760
     height: isTabMode ? undefined : 560
-    radius: isTabMode ? 0 : (theme ? theme.radiusMd : 6)
+    radius: isTabMode ? 0 : ((theme && theme.currentTheme === "glass") ? 10 : (theme ? theme.radiusMd : 6))
     color: isTabMode ? (theme ? theme.bgEditor : "#1e1e1e") : (theme ? theme.bgPopup : "#252526")
-    border.color: theme ? theme.borderNormal : "#333333"
+    border.color: (theme && theme.currentTheme === "glass") ? "#40ffffff" : (theme ? theme.borderNormal : "#333333")
     border.width: isTabMode ? 0 : 1
 
     property var categories: [
@@ -90,7 +90,7 @@ Rectangle {
         if (typeof settingsBackend !== "undefined" && settingsBackend) {
             if (settingsBackend.get_radial_menu_config) {
                 var cfg = settingsBackend.get_radial_menu_config() || [];
-                if (cfg.length === 7) {
+                if (cfg && cfg.length > 0) {
                     radialConfigItems = cfg;
                 } else {
                     radialConfigItems = settingsBackend.reset_radial_menu_config() || [];
@@ -182,6 +182,9 @@ Rectangle {
         list.push(newAction);
         customActions = list;
         saveCustomActions();
+        if (selectedRadialSlot >= 0 && selectedRadialSlot < radialConfigItems.length) {
+            assignActionToSelectedSlot(newAction);
+        }
     }
 
     function removeCustomAction(actionId) {
@@ -1033,7 +1036,7 @@ Rectangle {
                                             anchors.fill: parent
                                             cursorShape: Qt.PointingHandCursor
                                             onClicked: {
-                                                if (theme) theme.editorFontSize = Math.min(24, theme.editorFontSize + 1);
+                                                if (theme) theme.editorFontSize = Math.min(32, theme.editorFontSize + 1);
                                             }
                                         }
                                     }

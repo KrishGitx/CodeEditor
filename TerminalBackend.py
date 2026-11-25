@@ -75,9 +75,6 @@ class SingleTerminalSession:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 cwd=self.cwd,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
                 bufsize=0,
                 creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
             )
@@ -92,10 +89,12 @@ class SingleTerminalSession:
         buf = ""
         handle = None
         avail = None
+        fd = None
         if sys.platform == "win32":
             try:
                 import msvcrt
-                handle = msvcrt.get_osfhandle(self.process.stdout.fileno())
+                fd = self.process.stdout.fileno()
+                handle = msvcrt.get_osfhandle(fd)
                 avail = ctypes.c_ulong()
             except Exception:
                 handle = None
@@ -103,36 +102,38 @@ class SingleTerminalSession:
         while self.is_running and self.process and self.process.stdout:
             try:
                 chunk = ""
-                if handle is not None:
+                if handle is not None and fd is not None:
                     ctypes.windll.kernel32.PeekNamedPipe(handle, None, 0, None, ctypes.byref(avail), None)
                     if avail.value > 0:
-                        chunk_b = self.process.stdout.buffer.read(min(avail.value, 8192))
-                        chunk = chunk_b.decode("utf-8", errors="replace")
+                        raw = os.read(fd, min(avail.value, 8192))
+                        chunk = raw.decode("utf-8", errors="replace")
                     else:
-                        time.sleep(0.015)
+                        time.sleep(0.01)
                         if self.process.poll() is not None:
                             ctypes.windll.kernel32.PeekNamedPipe(handle, None, 0, None, ctypes.byref(avail), None)
                             if avail.value > 0:
-                                chunk_b = self.process.stdout.buffer.read(min(avail.value, 8192))
-                                chunk = chunk_b.decode("utf-8", errors="replace")
+                                raw = os.read(fd, min(avail.value, 8192))
+                                chunk = raw.decode("utf-8", errors="replace")
                             else:
                                 break
                 else:
-                    chunk = self.process.stdout.read(1)
-                    if not chunk:
+                    raw = os.read(self.process.stdout.fileno(), 1024)
+                    if not raw:
                         if self.process.poll() is not None:
                             break
                         time.sleep(0.01)
                         continue
+                    chunk = raw.decode("utf-8", errors="replace")
 
                 if not chunk:
                     continue
 
+                chunk = chunk.replace("\r\n", "\n").replace("\r", "")
                 buf += chunk
                 if len(buf) > 2048:
                     buf = buf[-512:]
 
-                if buf.endswith("> ") or buf.endswith(">\r\n") or buf.endswith(">\n") or (buf.endswith("$ ") and not buf.endswith("# ")):
+                if buf.endswith("> ") or buf.endswith(">\n") or (buf.endswith("$ ") and not buf.endswith("# ")):
                     if self.is_command_running:
                         self.is_command_running = False
                         self.running_callback(self.session_id, False)
@@ -175,7 +176,8 @@ class SingleTerminalSession:
 
         if self.process and self.process.stdin:
             try:
-                self.process.stdin.write(command + "\n")
+                cmd_bytes = (command + "\n").encode("utf-8")
+                self.process.stdin.write(cmd_bytes)
                 self.process.stdin.flush()
             except Exception as e:
                 self.is_command_running = False
@@ -196,7 +198,7 @@ class SingleTerminalSession:
                     pass
             try:
                 if self.process.stdin:
-                    self.process.stdin.write("\x03\n")
+                    self.process.stdin.write(b"\x03\n")
                     self.process.stdin.flush()
             except Exception:
                 pass

@@ -17,6 +17,17 @@ Item {
     property alias tabModel: tabModel
 
     property int activeTabIndex: -1
+    onActiveTabIndexChanged: {
+        if (typeof functionHoverTooltip !== "undefined" && functionHoverTooltip) {
+            functionHoverTooltip.hide();
+        }
+        if (tabModel.count > 0 && typeof sessionSaveDebounceTimer !== "undefined" && sessionSaveDebounceTimer) {
+            sessionSaveDebounceTimer.restart();
+        }
+        if (typeof foldAnalysisTimer !== "undefined" && foldAnalysisTimer) {
+            foldAnalysisTimer.restart();
+        }
+    }
     property alias tabCount: tabModel.count
     property int dirtyVersion: 0
     readonly property var currentTab: {
@@ -45,6 +56,14 @@ Item {
     property int activeSnippetStopIndex: -1
     property var selectionOccurrences: []
 
+    property alias quickOpenPalette: quickOpenPalette
+
+    function openQuickOpen() {
+        if (quickOpenPalette) quickOpenPalette.openQuickOpen();
+    }
+    function openCommandPalette() {
+        if (quickOpenPalette) quickOpenPalette.openCommands();
+    }
 
     Shortcut {
         sequence: "Ctrl+P"
@@ -60,7 +79,6 @@ Item {
         sequence: "Ctrl+G"
         onActivated: quickOpenPalette.openGotoLine(root.cursorLine)
     }
-
 
     // Split Window / Dual Editor Properties
     property bool isSplitEditor: false
@@ -124,9 +142,15 @@ Item {
     property int formatRequestSeq: 0
     property string activeFormatReqId: ""
     property int pendingCloseTabIndex: -1
+    property var currentDiagnostics: []
+    property int diagnosticsVersion: 0
 
     Connections {
         target: (typeof backend !== "undefined" && backend) ? backend : null
+        function onDiagnosticsUpdated(problems) {
+            root.currentDiagnostics = problems || [];
+            root.diagnosticsVersion++;
+        }
         function onCompletionsReceived(items) {
             root.showCompletions(items);
         }
@@ -137,8 +161,8 @@ Item {
             root.isFormatting = false;
             root.activeFormatReqId = "";
 
-            if (!codeTextArea) return;
-            var currentText = codeTextArea.text;
+            if (!root.codeTextArea) return;
+            var currentText = root.codeTextArea.text;
 
             if (available === false) {
                 if (typeof smartInstallDialog !== "undefined" && smartInstallDialog && smartInstallDialog.isOpen) {
@@ -273,17 +297,17 @@ Item {
 
             var applied = false;
             if (typeof backend !== "undefined" && backend && backend.apply_formatted_text) {
-                applied = backend.apply_formatted_text(codeTextArea, formattedText);
+                applied = backend.apply_formatted_text(root.codeTextArea, formattedText);
             }
-            if (!applied) {
-                codeTextArea.text = formattedText;
+            if (!applied && root.codeTextArea) {
+                root.codeTextArea.text = formattedText;
             }
 
             // Mark document dirty
             if (root.activeTabIndex >= 0 && root.activeTabIndex < tabModel.count) {
                 tabModel.setProperty(root.activeTabIndex, "isDirty", true);
             }
-            root.isCurrentFileDirty = true;
+            root.dirtyVersion++;
 
             // Restore cursor position by line and column in formatted text
             var newLines = formattedText.split("\n");
@@ -295,7 +319,9 @@ Item {
             if (targetLine - 1 < newLines.length) {
                 newCharPos += Math.min(curCol - 1, newLines[targetLine - 1].length);
             }
-            codeTextArea.cursorPosition = Math.min(newCharPos, formattedText.length);
+            if (root.codeTextArea) {
+                root.codeTextArea.cursorPosition = Math.min(newCharPos, formattedText.length);
+            }
 
             // Keep viewport steady
             if (editorFlickable) {
@@ -327,7 +353,7 @@ Item {
 
     property int cursorLine: 1
     property int cursorColumn: 1
-    readonly property int totalLineCount: activeEditorPane ? activeEditorPane.paneTotalLineCount : (codeTextArea ? countLines(codeTextArea.text) : 1)
+    readonly property int totalLineCount: activeEditorPane ? activeEditorPane.paneTotalLineCount : (root.codeTextArea ? countLines(root.codeTextArea.text) : 1)
     property bool isFoldingOperation: false
     property bool isRestoringTab: false
     property bool isInitialTextLoading: false
@@ -707,7 +733,7 @@ Item {
 
     Timer {
         id: foldAnalysisTimer
-        interval: 2500
+        interval: 200
         repeat: false
         onTriggered: {
             root.recalculateFoldableLines();
@@ -716,13 +742,28 @@ Item {
 
     // Signals for parent / status bar
     signal fileSaved(string path, bool success)
+    onFileSaved: function(path, success) {
+        if (!success || !path) return;
+        var normSaved = path.replace(/\\/g, "/").toLowerCase();
+        for (var i = 0; i < tabModel.count; i++) {
+            var t = tabModel.get(i);
+            var tPath = (t && t.path) ? t.path.replace(/\\/g, "/").toLowerCase() : "";
+            if (tPath === normSaved) {
+                tabModel.setProperty(i, "isDirty", false);
+                break;
+            }
+        }
+        root.dirtyVersion++;
+    }
     signal activeFileChanged(string path, string name, string lang, bool dirty)
     signal cursorPositionChanged(int line, int col)
     signal requestOpenFile()
     signal requestOpenFolder()
     signal requestRunFile()
     signal toggleMaximizeEditorRequested()
+    signal saveAsRequested()
 
+    property bool pendingCloseAfterSaveAs: false
     property bool isEditorMaximized: false
 
     signal askAi(string code, int selectionStart, int selectionEnd, string languageId)
@@ -773,6 +814,9 @@ Item {
             backend.register_text_area(codeTextArea);
         }
         updateCursorPosition();
+        Qt.callLater(function() {
+            root.restoreWorkspaceSession();
+        });
     }
 
     // 1. Welcome Page (Visible when no tabs are open)
@@ -803,6 +847,7 @@ Item {
         EditorTabBar {
             id: tabBar
             Layout.fillWidth: true
+            theme: (typeof root.theme !== "undefined" && root.theme) ? root.theme : ((typeof theme !== "undefined") ? theme : null)
             tabModel: tabModel
             activeIndex: root.activeTabIndex
             isSplit: root.isSplitEditor
@@ -919,7 +964,7 @@ Item {
                                         property int windowStartLine: 0
                                         property int windowEndLine: 0
                                         property int paneTotalLineCount: (typeof backend !== "undefined" && backend && backend.get_backing_total_lines) ? backend.get_backing_total_lines(tabPane.tabKey) : (codeTextArea ? Math.max(1, codeTextArea.lineCount) : 1)
-                                        property bool isVirtualized: paneTotalLineCount > 250
+                                        property bool isVirtualized: paneTotalLineCount > 1500
                                         property bool isShifting: false
                                         property int pendingScrollbarTargetLine: -1
                                         property alias gutter: gutter
@@ -974,7 +1019,7 @@ Item {
                                             lastKnownLineHeight = paneLineHeight;
                                             if (typeof backend !== "undefined" && backend && backend.get_backing_total_lines) {
                                                 paneTotalLineCount = backend.get_backing_total_lines(tabKey);
-                                                isVirtualized = (paneTotalLineCount > 250);
+                                                isVirtualized = (paneTotalLineCount > 1500);
                                                 if (isVirtualized) {
                                                     checkAndShiftWindow(true, "init");
                                                 }
@@ -987,34 +1032,35 @@ Item {
                                             
                                             var viewTop = editorFlickable.contentY;
                                             var lineH = paneLineHeight > 0 ? paneLineHeight : 18.0;
-                                            var viewCenterLine = (pendingScrollbarTargetLine >= 0) ? pendingScrollbarTargetLine : Math.max(0, Math.floor((viewTop + editorFlickable.height * 0.5) / lineH));
+                                            var viewHeight = (editorFlickable.height > 0) ? editorFlickable.height : 600;
+                                            var firstVis = (pendingScrollbarTargetLine >= 0) ? pendingScrollbarTargetLine : Math.max(0, Math.floor(viewTop / lineH));
+                                            var visibleCount = Math.ceil(viewHeight / lineH) + 2;
+                                            var lastVis = Math.min(paneTotalLineCount - 1, firstVis + visibleCount);
                                             
-                                            var bufferThreshold = 60;
-                                            var needsShift = (force === true) || (viewCenterLine < windowStartLine + bufferThreshold) || (viewCenterLine > windowEndLine - bufferThreshold);
+                                            var buffer = 30; // Render area + 20-30 lines buffer
+                                            var cushion = 10;
+                                            var needsShift = (force === true) ||
+                                                             (firstVis < windowStartLine + cushion && windowStartLine > 0) ||
+                                                             (lastVis > windowEndLine - cushion && windowEndLine < paneTotalLineCount - 1) ||
+                                                             (firstVis < windowStartLine || lastVis > windowEndLine);
                                             
                                             if (needsShift) {
-                                                var halfWindow = 200;
-                                                var newStart = Math.max(0, viewCenterLine - halfWindow);
-                                                var newEnd = Math.min(paneTotalLineCount - 1, newStart + 400);
-                                                newStart = Math.max(0, newEnd - 400);
+                                                var newStart = Math.max(0, firstVis - buffer);
+                                                var newEnd = Math.min(paneTotalLineCount - 1, lastVis + buffer);
                                                 
                                                 if (newStart === windowStartLine && newEnd === windowEndLine && reason !== "init") return;
                                                 
                                                 var sliceObj = backend.get_backing_slice(tabKey, newStart, newEnd);
                                                 if (sliceObj && sliceObj.text !== undefined) {
                                                     isShifting = true;
-                                                    
-                                                    var oldScrollY = editorFlickable.contentY;
-                                                    var oldScrollX = editorFlickable.contentX;
-                                                    var globalLine = root.cursorLine;
-                                                    var globalCol = root.cursorColumn;
-                                                    
                                                     root.isRestoringTab = true;
                                                     try {
                                                         windowStartLine = sliceObj.startLine;
                                                         windowEndLine = sliceObj.endLine;
                                                         codeTextArea.text = sliceObj.text;
                                                         
+                                                        var globalLine = root.cursorLine;
+                                                        var globalCol = root.cursorColumn;
                                                         if (globalLine >= windowStartLine + 1 && globalLine <= windowEndLine + 1) {
                                                             var localLine = globalLine - windowStartLine;
                                                             var localLines = sliceObj.text.split("\n");
@@ -1027,32 +1073,17 @@ Item {
                                                                 charPos += Math.min(globalCol - 1, localLines[targetLine - 1].length);
                                                             }
                                                             codeTextArea.cursorPosition = Math.min(charPos, sliceObj.text.length);
-                                                        } else if (reason === "minimap" || reason === "scrollbar") {
-                                                            var centerLineLocal = Math.max(0, Math.min(newEnd - newStart, viewCenterLine - newStart));
-                                                            var localLinesSlice = sliceObj.text.split("\n");
-                                                            var targetSliceLine = Math.min(centerLineLocal, localLinesSlice.length - 1);
-                                                            var posSlice = 0;
-                                                            for (var sl = 0; sl < targetSliceLine; sl++) {
-                                                                posSlice += localLinesSlice[sl].length + 1;
-                                                            }
-                                                            codeTextArea.cursorPosition = Math.min(posSlice, sliceObj.text.length);
                                                         }
                                                         codeTextArea.cursorVisible = true;
-                                                        root.updateCursorPosition();
-
-                                                        // Asynchronously update scopes and indent guides via debounce timer
-                                                        // so the UI thread doesn't stutter on window shift
+                                                        
                                                         canvasDebounceTimer.restart();
                                                         if (typeof backend !== "undefined" && backend && backend.rehighlight_current) {
                                                             backend.rehighlight_current();
                                                         }
                                                     } finally {
                                                         root.isRestoringTab = false;
+                                                        isShifting = false;
                                                     }
-                                                    
-                                                    editorFlickable.contentY = oldScrollY;
-                                                    editorFlickable.contentX = oldScrollX;
-                                                    isShifting = false;
                                                 }
                                             }
                                         }
@@ -1170,6 +1201,9 @@ Item {
                                                     Connections {
                                                         target: root
                                                         function onCursorLineChanged() { gutterCanvas.requestPaint(); }
+                                                        function onFoldVersionChanged() { gutterCanvas.requestPaint(); }
+                                                        function onFoldableLinesMapChanged() { gutterCanvas.requestPaint(); }
+                                                        function onDiagnosticsVersionChanged() { gutterCanvas.requestPaint(); }
                                                     }
                                                     Connections {
                                                         target: tabPane
@@ -1213,10 +1247,15 @@ Item {
                                                             // Fold chevron if foldable
                                                             if (root.isFoldableLine(lineNum)) {
                                                                 var isFolded = root.isLineFolded(lineNum);
-                                                                if (isFolded || isGutterHovered) {
-                                                                    var chev = root.getFoldChevron(lineNum);
-                                                                    ctx.fillStyle = isFolded ? accentColor : mutedColor;
+                                                                var chev = root.getFoldChevron(lineNum);
+                                                                if (isFolded) {
+                                                                    ctx.fillStyle = accentColor;
                                                                     ctx.fillText(chev, 6, yPos);
+                                                                } else {
+                                                                    ctx.fillStyle = isGutterHovered ? (theme ? theme.textBright : "#ffffff") : mutedColor;
+                                                                    ctx.globalAlpha = isGutterHovered ? 1.0 : 0.65;
+                                                                    ctx.fillText(chev, 6, yPos);
+                                                                    ctx.globalAlpha = 1.0;
                                                                 }
                                                             }
 
@@ -1225,6 +1264,20 @@ Item {
                                                             var numStr = lineNum.toString();
                                                             var numWidth = ctx.measureText(numStr).width;
                                                             ctx.fillText(numStr, gutterW - numWidth - 10, yPos);
+
+                                                            // Diagnostic gutter marker dot
+                                                            if (root.currentDiagnostics && root.currentDiagnostics.length > 0) {
+                                                                for (var dgIdx = 0; dgIdx < root.currentDiagnostics.length; dgIdx++) {
+                                                                    var dg = root.currentDiagnostics[dgIdx];
+                                                                    if (dg && dg.line === lineNum) {
+                                                                        ctx.beginPath();
+                                                                        ctx.fillStyle = (dg.severity === "warning") ? "#cca700" : "#f14c4c";
+                                                                        ctx.arc(gutterW - 4, yPos - 1, 2.5, 0, 2 * Math.PI);
+                                                                        ctx.fill();
+                                                                        break;
+                                                                    }
+                                                                }
+                                                            }
                                                         }
                                                     }
 
@@ -1233,7 +1286,12 @@ Item {
                                                         anchors.fill: parent
                                                         hoverEnabled: true
                                                         cursorShape: Qt.PointingHandCursor
+                                                        onContainsMouseChanged: gutterCanvas.requestPaint()
+                                                        onPositionChanged: gutterCanvas.requestPaint()
                                                         onClicked: function(mouse) {
+                                                            if (root.extraCursors.length > 0 && !(mouse.modifiers & Qt.AltModifier)) {
+                                                                root.extraCursors = [];
+                                                            }
                                                             var lineH = tabPane.paneLineHeight > 0 ? tabPane.paneLineHeight : 18.0;
                                                             var scrollY = editorFlickable.contentY;
                                                             var topPad = codeTextArea.topPadding;
@@ -1266,21 +1324,14 @@ Item {
                                                     z: 0
                                                     antialiasing: false
 
-                                                    Timer {
-                                                        id: canvasScrollTimer
-                                                        interval: 16
-                                                        repeat: false
-                                                        onTriggered: {
-                                                            if (tabPane.index === root.activeTabIndex) {
-                                                                indentGuidesCanvas.requestPaint();
-                                                            }
-                                                        }
-                                                    }
-
                                                     Connections {
                                                         target: editorFlickable
-                                                        function onContentXChanged() { canvasScrollTimer.restart(); }
-                                                        function onContentYChanged() { canvasScrollTimer.restart(); }
+                                                        function onContentXChanged() {
+                                                            if (tabPane.index === root.activeTabIndex) indentGuidesCanvas.requestPaint();
+                                                        }
+                                                        function onContentYChanged() {
+                                                            if (tabPane.index === root.activeTabIndex) indentGuidesCanvas.requestPaint();
+                                                        }
                                                     }
 
                                                     Timer {
@@ -1296,7 +1347,7 @@ Item {
                                                                 tabPane.paneGuideSegments = root.computeGuideSegmentsForText(codeTextArea.text);
                                                             }
                                                             if (tabPane.index === root.activeTabIndex) {
-                                                                canvasScrollTimer.restart();
+                                                                indentGuidesCanvas.requestPaint();
                                                             }
                                                         }
                                                     }
@@ -1309,16 +1360,16 @@ Item {
                                                     Connections {
                                                         target: root
                                                         function onActiveTabIndexChanged() {
-                                                            if (tabPane.index === root.activeTabIndex) canvasScrollTimer.restart();
+                                                            if (tabPane.index === root.activeTabIndex) indentGuidesCanvas.requestPaint();
                                                         }
                                                         function onCharWidthChanged() {
-                                                            if (tabPane.index === root.activeTabIndex) canvasScrollTimer.restart();
+                                                            if (tabPane.index === root.activeTabIndex) indentGuidesCanvas.requestPaint();
                                                         }
                                                         function onEditorLineHeightChanged() {
-                                                            if (tabPane.index === root.activeTabIndex) canvasScrollTimer.restart();
+                                                            if (tabPane.index === root.activeTabIndex) indentGuidesCanvas.requestPaint();
                                                         }
                                                         function onCachedIndentLevelWidthsChanged() {
-                                                            if (tabPane.index === root.activeTabIndex) canvasScrollTimer.restart();
+                                                            if (tabPane.index === root.activeTabIndex) indentGuidesCanvas.requestPaint();
                                                         }
                                                     }
 
@@ -1338,7 +1389,7 @@ Item {
 
                                                         var viewTop = editorFlickable.contentY;
                                                         var visibleStartLine = Math.max(0, Math.floor(viewTop / lineH) - 1);
-                                                        var visibleEndLine = visibleStartLine + Math.ceil(height / lineH) + 4;
+                                                        var visibleEndLine = visibleStartLine + Math.ceil(height / lineH) + 2;
 
                                                         ctx.lineWidth = 1;
                                                         ctx.strokeStyle = (typeof theme !== "undefined" && theme && theme.editorIndentGuideBackground) ? theme.editorIndentGuideBackground : ((theme && theme.borderSubtle) ? theme.borderSubtle : "#35383d");
@@ -1355,20 +1406,24 @@ Item {
                                                             if (globalEnd < visibleStartLine || globalStart > visibleEndLine) continue;
 
                                                             var lvl = seg.level;
-                                                            var lvlWidth = (lvl < cachedWidths.length) ? cachedWidths[lvl] : (lvl * cachedWidths[1]);
+                                                            var lvlWidth = (lvl < cachedWidths.length) ? cachedWidths[lvl] : (lvl * (cachedWidths[1] || (charW * 4)));
                                                             var x = leftPadding + lvlWidth;
                                                             var drawX = Math.round(x) + 0.5;
 
                                                             if (drawX < -20 || drawX > width + 20) continue;
 
                                                             if (!lineIndents || !effectiveIndents) {
-                                                                var yStart = topPadding + (globalStart * lineH) - viewTop;
-                                                                var yEnd = seg.hasClosingBrace ? (topPadding + (globalEnd * lineH) + (lineH * 0.5) - viewTop) : (topPadding + ((globalEnd + 1) * lineH) - viewTop);
+                                                                var segStart = Math.max(globalStart, visibleStartLine);
+                                                                var segEnd = Math.min(globalEnd, visibleEndLine);
+                                                                var yStart = topPadding + (segStart * lineH) - viewTop;
+                                                                var yEnd = (segEnd === globalEnd && seg.hasClosingBrace) 
+                                                                    ? (topPadding + (segEnd * lineH) + (lineH * 0.5) - viewTop) 
+                                                                    : (topPadding + ((segEnd + 1) * lineH) - viewTop);
 
                                                                 ctx.beginPath();
                                                                 ctx.moveTo(drawX, yStart);
                                                                 ctx.lineTo(drawX, yEnd);
-                                                                if (seg.hasClosingBrace) {
+                                                                if (segEnd === globalEnd && seg.hasClosingBrace) {
                                                                     ctx.lineTo(drawX + Math.round(charW * 0.45), yEnd);
                                                                 }
                                                                 ctx.stroke();
@@ -1376,12 +1431,24 @@ Item {
                                                             }
 
                                                             var drawStart = -1;
-                                                            for (var L = globalStart; L <= globalEnd; L++) {
-                                                                var sliceLine = tabPane.isVirtualized ? (L - tabPane.windowStartLine) : L;
-                                                                var raw = (sliceLine >= 0 && sliceLine < lineIndents.length) ? lineIndents[sliceLine] : -1;
-                                                                var eff = (sliceLine >= 0 && sliceLine < effectiveIndents.length) ? effectiveIndents[sliceLine] : 0;
+                                                            for (var L = seg.startLine; L <= seg.endLine; L++) {
+                                                                var gL = tabPane.isVirtualized ? (tabPane.windowStartLine + L) : L;
+                                                                if (gL < visibleStartLine - 1 || gL > visibleEndLine + 1) {
+                                                                    if (drawStart !== -1) {
+                                                                        var y1 = topPadding + ((tabPane.isVirtualized ? tabPane.windowStartLine + drawStart : drawStart) * lineH) - viewTop;
+                                                                        var y2 = topPadding + (gL * lineH) - viewTop;
+                                                                        ctx.beginPath();
+                                                                        ctx.moveTo(drawX, y1);
+                                                                        ctx.lineTo(drawX, y2);
+                                                                        ctx.stroke();
+                                                                        drawStart = -1;
+                                                                    }
+                                                                    continue;
+                                                                }
 
-                                                                var isClosingBraceLine = seg.hasClosingBrace && (L === globalEnd);
+                                                                var raw = (L >= 0 && L < lineIndents.length) ? lineIndents[L] : -1;
+                                                                var eff = (L >= 0 && L < effectiveIndents.length) ? effectiveIndents[L] : 0;
+                                                                var isClosingBraceLine = seg.hasClosingBrace && (L === seg.endLine);
                                                                 var canDraw = (raw >= 0) ? (raw > lvl) : (eff > lvl);
 
                                                                 if (canDraw) {
@@ -1390,8 +1457,10 @@ Item {
                                                                     }
                                                                 } else {
                                                                     if (drawStart !== -1) {
-                                                                        var y1 = topPadding + (drawStart * lineH) - viewTop;
-                                                                        var y2 = isClosingBraceLine ? (topPadding + (L * lineH) + (lineH * 0.5) - viewTop) : (topPadding + (L * lineH) - viewTop);
+                                                                        var y1 = topPadding + ((tabPane.isVirtualized ? tabPane.windowStartLine + drawStart : drawStart) * lineH) - viewTop;
+                                                                        var y2 = isClosingBraceLine 
+                                                                            ? (topPadding + (gL * lineH) + (lineH * 0.5) - viewTop) 
+                                                                            : (topPadding + (gL * lineH) - viewTop);
                                                                         ctx.beginPath();
                                                                         ctx.moveTo(drawX, y1);
                                                                         ctx.lineTo(drawX, y2);
@@ -1400,14 +1469,13 @@ Item {
                                                                         }
                                                                         ctx.stroke();
                                                                         drawStart = -1;
-                                                                    } else if (isClosingBraceLine && L > globalStart) {
-                                                                        var prevSlice = tabPane.isVirtualized ? (L - 1 - tabPane.windowStartLine) : (L - 1);
-                                                                        var prevRaw = (prevSlice >= 0 && prevSlice < lineIndents.length) ? lineIndents[prevSlice] : -1;
-                                                                        var prevEff = (prevSlice >= 0 && prevSlice < effectiveIndents.length) ? effectiveIndents[prevSlice] : 0;
+                                                                    } else if (isClosingBraceLine && L > seg.startLine) {
+                                                                        var prevRaw = (L - 1 >= 0 && L - 1 < lineIndents.length) ? lineIndents[L - 1] : -1;
+                                                                        var prevEff = (L - 1 >= 0 && L - 1 < effectiveIndents.length) ? effectiveIndents[L - 1] : 0;
                                                                         var prevCanDraw = (prevRaw >= 0) ? (prevRaw > lvl) : (prevEff > lvl);
                                                                         if (prevCanDraw) {
-                                                                            var y1 = topPadding + (L * lineH) - viewTop;
-                                                                            var y2 = topPadding + (L * lineH) + (lineH * 0.5) - viewTop;
+                                                                            var y1 = topPadding + (gL * lineH) - viewTop;
+                                                                            var y2 = topPadding + (gL * lineH) + (lineH * 0.5) - viewTop;
                                                                             ctx.beginPath();
                                                                             ctx.moveTo(drawX, y1);
                                                                             ctx.lineTo(drawX, y2);
@@ -1419,8 +1487,11 @@ Item {
                                                             }
 
                                                             if (drawStart !== -1) {
-                                                                var y1 = topPadding + (drawStart * lineH) - viewTop;
-                                                                var y2 = seg.hasClosingBrace ? (topPadding + (globalEnd * lineH) + (lineH * 0.5) - viewTop) : (topPadding + ((globalEnd + 1) * lineH) - viewTop);
+                                                                var gStart = tabPane.isVirtualized ? (tabPane.windowStartLine + drawStart) : drawStart;
+                                                                var y1 = topPadding + (gStart * lineH) - viewTop;
+                                                                var y2 = seg.hasClosingBrace 
+                                                                    ? (topPadding + (globalEnd * lineH) + (lineH * 0.5) - viewTop) 
+                                                                    : (topPadding + ((globalEnd + 1) * lineH) - viewTop);
                                                                 ctx.beginPath();
                                                                 ctx.moveTo(drawX, y1);
                                                                 ctx.lineTo(drawX, y2);
@@ -1485,17 +1556,20 @@ Item {
                                                     }
 
                                                     onContentYChanged: {
+                                                        if (typeof functionHoverTooltip !== "undefined" && functionHoverTooltip && functionHoverTooltip.isOpen) {
+                                                            functionHoverTooltip.hide();
+                                                        }
                                                         visibleRangeDebounceTimer.restart();
                                                         if (tabPane.isVirtualized) {
                                                             if (vScrollBar && vScrollBar.pressed) {
                                                                 scrollbarDragEndTimer.restart();
                                                             } else {
-                                                                var lineH = paneLineHeight > 0 ? paneLineHeight : 18.0;
-                                                                var vCenter = Math.floor((editorFlickable.contentY + editorFlickable.height * 0.5) / lineH);
-                                                                if (vCenter < tabPane.windowStartLine + 60 || vCenter > tabPane.windowEndLine - 60) {
-                                                                    tabPane.checkAndShiftWindow(false, "wheel_fast");
-                                                                } else {
-                                                                    windowShiftDebounceTimer.restart();
+                                                                var lineH = tabPane.paneLineHeight > 0 ? tabPane.paneLineHeight : 18.0;
+                                                                var fVis = Math.max(0, Math.floor(editorFlickable.contentY / lineH));
+                                                                var vHeight = (editorFlickable.height > 0) ? editorFlickable.height : 600;
+                                                                var lVis = Math.min(tabPane.paneTotalLineCount - 1, fVis + Math.ceil(vHeight / lineH) + 2);
+                                                                if (fVis < tabPane.windowStartLine + 10 || lVis > tabPane.windowEndLine - 10) {
+                                                                    tabPane.checkAndShiftWindow(false, "wheel");
                                                                 }
                                                             }
                                                         }
@@ -1506,6 +1580,9 @@ Item {
                                                         acceptedModifiers: Qt.NoModifier
                                                         orientation: Qt.Vertical
                                                         onWheel: function(event) {
+                                                            if (typeof functionHoverTooltip !== "undefined" && functionHoverTooltip && functionHoverTooltip.isOpen) {
+                                                                functionHoverTooltip.hide();
+                                                            }
                                                             var delta = event.angleDelta.y;
                                                             if (delta === 0) return;
                                                             var lines = delta / 120.0;
@@ -1584,6 +1661,9 @@ Item {
                                                         acceptedModifiers: Qt.ShiftModifier
                                                         orientation: Qt.Horizontal
                                                         onWheel: function(event) {
+                                                            if (typeof functionHoverTooltip !== "undefined" && functionHoverTooltip && functionHoverTooltip.isOpen) {
+                                                                functionHoverTooltip.hide();
+                                                            }
                                                             var delta = event.angleDelta.y !== 0 ? event.angleDelta.y : event.angleDelta.x;
                                                             if (delta === 0) return;
                                                             var step = (delta / 120.0) * 80.0;
@@ -1633,8 +1713,16 @@ Item {
                                                     MouseArea {
                                                         anchors.fill: parent
                                                         acceptedButtons: Qt.LeftButton
+                                                        hoverEnabled: true
+                                                        cursorShape: Qt.IBeamCursor
                                                         z: 0
                                                         onPressed: function(mouse) {
+                                                            if (typeof functionHoverTooltip !== "undefined" && functionHoverTooltip) {
+                                                                functionHoverTooltip.hide();
+                                                            }
+                                                            if (root.extraCursors.length > 0 && !(mouse.modifiers & Qt.AltModifier)) {
+                                                                root.extraCursors = [];
+                                                            }
                                                             codeTextArea.forceActiveFocus();
                                                             var containerY = tabPane.isVirtualized ? (tabPane.windowStartLine * tabPane.paneLineHeight) : 0;
                                                             var localY = mouse.y - containerY;
@@ -1659,6 +1747,7 @@ Item {
                                                             id: codeTextArea
                                                             objectName: "codeTextArea"
                                                             anchors.fill: parent
+                                                            hoverEnabled: true
                                                             topPadding: 6
                                                             bottomPadding: 6
                                                             leftPadding: 10
@@ -1718,53 +1807,123 @@ Item {
                                                                 }
                                                             }
 
-                                                            TapHandler {
+                                                            // Left-click MouseArea for Alt+Click multi-cursor and normal click collapse
+                                                            MouseArea {
+                                                                id: multiCursorLeftClickArea
+                                                                anchors.fill: parent
                                                                 acceptedButtons: Qt.LeftButton
-                                                                onTapped: function() {
+                                                                propagateComposedEvents: true
+                                                                hoverEnabled: false
+                                                                z: 20
+                                                                cursorShape: Qt.IBeamCursor
+                                                                onPressed: function(mouse) {
+                                                                    if (typeof functionHoverTooltip !== "undefined" && functionHoverTooltip) {
+                                                                        functionHoverTooltip.hide();
+                                                                    }
                                                                     codeTextArea.forceActiveFocus();
                                                                     codeTextArea.cursorVisible = true;
                                                                     activeCaretRect.opacity = 1.0;
                                                                     caretBlinkTimer.restart();
-                                                                    if (typeof functionHoverTooltip !== "undefined" && functionHoverTooltip) {
-                                                                        functionHoverTooltip.hide();
+
+                                                                    if (mouse.modifiers & Qt.AltModifier) {
+                                                                        mouse.accepted = true;
+                                                                        var charPos = codeTextArea.positionAt(mouse.x, mouse.y);
+                                                                        if (charPos >= 0) {
+                                                                            root.toggleExtraCursor(charPos);
+                                                                        }
+                                                                    } else {
+                                                                        if (root.extraCursors.length > 0) {
+                                                                            root.extraCursors = [];
+                                                                            root.multiCursorUndoStack = [];
+                                                                            root.multiCursorRedoStack = [];
+                                                                        }
+                                                                        mouse.accepted = false;
                                                                     }
                                                                 }
                                                             }
 
-                                                            HoverHandler {
-                                                                id: editorHoverHandler
-                                                                onHoveredChanged: {
-                                                                    if (!hovered) {
-                                                                        hoverDebounceTimer.stop();
-                                                                        if (typeof functionHoverTooltip !== "undefined" && functionHoverTooltip) {
-                                                                            functionHoverTooltip.hide();
-                                                                        }
-                                                                    }
-                                                                }
-                                                                onPointChanged: {
-                                                                    if (hovered && tabPane.index === root.activeTabIndex) {
-                                                                        hoverDebounceTimer.restart();
-                                                                    }
-                                                                }
-                                                            }
+                                                            property int hoverWordStart: -1
+                                                            property int hoverWordEnd: -1
 
                                                             Timer {
                                                                 id: hoverDebounceTimer
-                                                                interval: 320
+                                                                interval: 200
                                                                 repeat: false
                                                                 onTriggered: {
-                                                                    if (!editorHoverHandler.hovered || tabPane.index !== root.activeTabIndex || !codeTextArea) return;
-                                                                    var hx = editorHoverHandler.point.position.x;
-                                                                    var hy = editorHoverHandler.point.position.y;
+                                                                    if (!editorMouseArea.containsMouse || tabPane.index !== root.activeTabIndex || !codeTextArea) {
+                                                                        if (typeof functionHoverTooltip !== "undefined" && functionHoverTooltip && !functionHoverTooltip.isMouseOver) {
+                                                                            functionHoverTooltip.hide();
+                                                                            codeTextArea.hoverWordStart = -1;
+                                                                            codeTextArea.hoverWordEnd = -1;
+                                                                        }
+                                                                        return;
+                                                                    }
+                                                                    var hx = editorMouseArea.lastHoverX;
+                                                                    var hy = editorMouseArea.lastHoverY;
                                                                     var charPos = codeTextArea.positionAt(hx, hy);
-                                                                    if (charPos < 0 || charPos >= codeTextArea.text.length) return;
+                                                                    if (charPos < 0 || charPos >= codeTextArea.text.length) {
+                                                                        if (typeof functionHoverTooltip !== "undefined" && functionHoverTooltip && !functionHoverTooltip.isMouseOver) {
+                                                                            functionHoverTooltip.hide();
+                                                                            codeTextArea.hoverWordStart = -1;
+                                                                            codeTextArea.hoverWordEnd = -1;
+                                                                        }
+                                                                        return;
+                                                                    }
 
                                                                     var text = codeTextArea.text;
+
+                                                                    // Check if hovering over an active diagnostic problem
+                                                                    if (root.currentDiagnostics && root.currentDiagnostics.length > 0) {
+                                                                        var curFile = root.activeFilePath || root.activeFileName || "";
+                                                                        var curNorm = curFile.replace(/\\/g, "/").toLowerCase();
+                                                                        var curBase = curNorm.split("/").pop();
+                                                                        var dLine = 1, dCol = 0;
+                                                                        for (var ci = 0; ci < charPos; ci++) {
+                                                                            if (text.charAt(ci) === '\n') { dLine++; dCol = 0; } else { dCol++; }
+                                                                        }
+                                                                        if (tabPane.isVirtualized) dLine += tabPane.windowStartLine;
+
+                                                                        for (var di = 0; di < root.currentDiagnostics.length; di++) {
+                                                                            var pDiag = root.currentDiagnostics[di];
+                                                                            if (!pDiag) continue;
+                                                                            var pPath = (pDiag.filePath || pDiag.file || "").replace(/\\/g, "/").toLowerCase();
+                                                                            var pBase = pPath.split("/").pop();
+                                                                            if (pPath && curNorm !== pPath && curBase !== pBase && !curNorm.endsWith(pPath) && !pPath.endsWith(curBase)) continue;
+
+                                                                            if (pDiag.line === dLine && Math.abs(pDiag.column - (dCol + 1)) <= Math.max(pDiag.length || 1, 4)) {
+                                                                                var dr = codeTextArea.positionToRectangle(charPos);
+                                                                                var dpt = codeTextArea.mapToItem(codeEditorContainer, dr.x, dr.y);
+                                                                                if (typeof functionHoverTooltip !== "undefined" && functionHoverTooltip) {
+                                                                                    var diagTitle = (pDiag.severity === "error" ? "Error: " : "Warning: ") + pDiag.message;
+                                                                                    functionHoverTooltip.showAt(dpt.x, dpt.y, pDiag.source || "Diagnostic", diagTitle, "", pDiag.severity || "error", codeEditorContainer.width, codeEditorContainer.height, dr.height, []);
+                                                                                }
+                                                                                codeTextArea.hoverWordStart = charPos;
+                                                                                codeTextArea.hoverWordEnd = charPos + (pDiag.length || 1);
+                                                                                return;
+                                                                            }
+                                                                        }
+                                                                    }
                                                                     var ch = text.charAt(charPos);
-                                                                    if (!/[a-zA-Z0-9_]/.test(ch)) return;
+                                                                    if (!/[a-zA-Z0-9_]/.test(ch)) {
+                                                                        if (typeof functionHoverTooltip !== "undefined" && functionHoverTooltip && !functionHoverTooltip.isMouseOver) {
+                                                                            functionHoverTooltip.hide();
+                                                                            codeTextArea.hoverWordStart = -1;
+                                                                            codeTextArea.hoverWordEnd = -1;
+                                                                        }
+                                                                        return;
+                                                                    }
+
+                                                                    var wordStart = charPos;
+                                                                    while (wordStart > 0 && /[a-zA-Z0-9_]/.test(text.charAt(wordStart - 1))) {
+                                                                        wordStart--;
+                                                                    }
+                                                                    var wordEnd = charPos;
+                                                                    while (wordEnd < text.length && /[a-zA-Z0-9_]/.test(text.charAt(wordEnd))) {
+                                                                        wordEnd++;
+                                                                    }
 
                                                                     var line = 1, col = 0;
-                                                                    for (var i = 0; i < charPos; i++) {
+                                                                    for (var i = 0; i < wordStart; i++) {
                                                                         if (text.charAt(i) === '\n') {
                                                                             line++;
                                                                             col = 0;
@@ -1772,22 +1931,28 @@ Item {
                                                                             col++;
                                                                         }
                                                                     }
+
+                                                                    var fullText = (tabPane.isVirtualized && typeof backend !== "undefined" && backend && backend.get_backing_text) ? backend.get_backing_text(tabPane.tabKey) : text;
                                                                     if (tabPane.isVirtualized) {
                                                                         line += tabPane.windowStartLine;
                                                                     }
 
                                                                     var filePath = (model && model.path) ? model.path : "";
                                                                     if (typeof backend !== "undefined" && backend && backend.get_hover_info) {
-                                                                        var res = backend.get_hover_info(filePath, line, col, text);
+                                                                        var res = backend.get_hover_info(filePath, line, col, fullText);
                                                                         if (res && res.found) {
-                                                                            var r = codeTextArea.positionToRectangle(charPos);
-                                                                            var pt = codeTextArea.mapToItem(textAreaContainer, r.x, r.y);
+                                                                            codeTextArea.hoverWordStart = wordStart;
+                                                                            codeTextArea.hoverWordEnd = wordEnd;
+                                                                            var r = codeTextArea.positionToRectangle(wordStart);
+                                                                            var pt = codeTextArea.mapToItem(codeEditorContainer, r.x, r.y);
                                                                             if (typeof functionHoverTooltip !== "undefined" && functionHoverTooltip) {
-                                                                                functionHoverTooltip.showAt(pt.x, pt.y, res.symbol, res.title, res.doc, res.kind, textAreaContainer.width, textAreaContainer.height, r.height);
+                                                                                functionHoverTooltip.showAt(pt.x, pt.y, res.symbol, res.title, res.doc, res.kind, codeEditorContainer.width, codeEditorContainer.height, r.height, res.args);
                                                                             }
                                                                         } else {
-                                                                            if (typeof functionHoverTooltip !== "undefined" && functionHoverTooltip) {
+                                                                            if (typeof functionHoverTooltip !== "undefined" && functionHoverTooltip && !functionHoverTooltip.isMouseOver) {
                                                                                 functionHoverTooltip.hide();
+                                                                                codeTextArea.hoverWordStart = -1;
+                                                                                codeTextArea.hoverWordEnd = -1;
                                                                             }
                                                                         }
                                                                     }
@@ -1809,7 +1974,8 @@ Item {
                                                                         if (canvasDebounceTimer) {
                                                                             if (theme && theme.enableAutocomplete) {
                                                                 var curP = codeTextArea.cursorPosition;
-                                                                if (curP > 0 && codeTextArea.text.charAt(curP - 1) === ".") {
+                                                                var chBefore = (curP > 0 && curP <= codeTextArea.text.length) ? codeTextArea.text.charAt(curP - 1) : "";
+                                                                if (chBefore === "." || (curP < codeTextArea.text.length && codeTextArea.text.charAt(curP) === ".")) {
                                                                     autocompleteTimer.interval = 10;
                                                                     autocompleteTimer.restart();
                                                                 }
@@ -1957,37 +2123,27 @@ Item {
 
                                                                                                                 
 
-                                                         // Alt+Click Multi-Cursor Pointer Handler (Zero interference with native left click/selection)
-                                                        TapHandler {
-                                                            acceptedButtons: Qt.LeftButton
-                                                            acceptedModifiers: Qt.AltModifier
-                                                            onTapped: function(eventPoint) {
-                                                                codeTextArea.forceActiveFocus();
-                                                                var charPos = codeTextArea.positionAt(eventPoint.position.x, eventPoint.position.y);
-                                                                if (charPos >= 0) {
-                                                                    root.toggleExtraCursor(charPos);
-                                                                }
-                                                            }
-                                                        }
 
-                                                        // Child right-click interceptor - intercepts right-clicks before TextArea C++ handles them
+
+                                                        // Child right-click and text-hover interceptor
                                                         MouseArea {
+                                                            id: editorMouseArea
                                                             anchors.fill: parent
                                                             acceptedButtons: Qt.RightButton
-                                                            hoverEnabled: false
+                                                            hoverEnabled: true
                                                             z: 10
                                                             cursorShape: Qt.IBeamCursor
 
+                                                            property real lastHoverX: 0
+                                                            property real lastHoverY: 0
+
                                                             onPressed: function(mouse) {
+                                                                if (typeof functionHoverTooltip !== "undefined" && functionHoverTooltip) {
+                                                                    functionHoverTooltip.hide();
+                                                                }
                                                                 mouse.accepted = true;
                                                                 var containerPos = mapToItem(codeEditorContainer, mouse.x, mouse.y);
                                                                 rightClickOverlay.handleRightClickPress(containerPos.x, containerPos.y);
-                                                            }
-
-                                                            onPositionChanged: function(mouse) {
-                                                                mouse.accepted = true;
-                                                                var containerPos = mapToItem(codeEditorContainer, mouse.x, mouse.y);
-                                                                rightClickOverlay.handleRightClickMove(containerPos.x, containerPos.y);
                                                             }
 
                                                             onReleased: function(mouse) {
@@ -1998,6 +2154,62 @@ Item {
 
                                                             onCanceled: {
                                                                 rightClickOverlay.handleRightClickCancel();
+                                                            }
+
+                                                            onPositionChanged: function(mouse) {
+                                                                if (mouse.buttons & Qt.RightButton) {
+                                                                    if (typeof functionHoverTooltip !== "undefined" && functionHoverTooltip) {
+                                                                        functionHoverTooltip.hide();
+                                                                    }
+                                                                    mouse.accepted = true;
+                                                                    var containerPos = mapToItem(codeEditorContainer, mouse.x, mouse.y);
+                                                                    rightClickOverlay.handleRightClickMove(containerPos.x, containerPos.y);
+                                                                    return;
+                                                                }
+
+                                                                lastHoverX = mouse.x;
+                                                                lastHoverY = mouse.y;
+
+                                                                if (tabPane.index === root.activeTabIndex) {
+                                                                    if (typeof functionHoverTooltip !== "undefined" && functionHoverTooltip && functionHoverTooltip.isOpen) {
+                                                                        if (functionHoverTooltip.isMouseOver) {
+                                                                            functionHoverTooltip.cancelExit();
+                                                                            return;
+                                                                        }
+                                                                        var pos = codeTextArea.positionAt(mouse.x, mouse.y);
+                                                                        if (pos >= codeTextArea.hoverWordStart && pos < codeTextArea.hoverWordEnd) {
+                                                                            functionHoverTooltip.cancelExit();
+                                                                            return; // Still in hovered word region
+                                                                        }
+
+                                                                        // Check bridge corridor between word and tooltip
+                                                                        var containerPos = mapToItem(codeEditorContainer, mouse.x, mouse.y);
+                                                                        var ttX = functionHoverTooltip.x;
+                                                                        var ttY = functionHoverTooltip.y;
+                                                                        var ttW = functionHoverTooltip.width;
+                                                                        var ttH = functionHoverTooltip.height;
+                                                                        var minX = Math.min(functionHoverTooltip.targetHeadX, ttX) - 10;
+                                                                        var maxX = Math.max(functionHoverTooltip.targetHeadX + 60, ttX + ttW) + 10;
+                                                                        var minY = Math.min(ttY, functionHoverTooltip.targetHeadY) - 6;
+                                                                        var maxY = Math.max(ttY + ttH, functionHoverTooltip.targetHeadY + functionHoverTooltip.targetLineH) + 6;
+
+                                                                        if (containerPos.x < minX || containerPos.x > maxX || containerPos.y < minY || containerPos.y > maxY) {
+                                                                            functionHoverTooltip.hide();
+                                                                            codeTextArea.hoverWordStart = -1;
+                                                                            codeTextArea.hoverWordEnd = -1;
+                                                                        }
+                                                                    }
+                                                                    hoverDebounceTimer.restart();
+                                                                }
+                                                            }
+
+                                                            onExited: {
+                                                                hoverDebounceTimer.stop();
+                                                                if (typeof functionHoverTooltip !== "undefined" && functionHoverTooltip && !functionHoverTooltip.isMouseOver) {
+                                                                    functionHoverTooltip.hide();
+                                                                    codeTextArea.hoverWordStart = -1;
+                                                                    codeTextArea.hoverWordEnd = -1;
+                                                                }
                                                             }
                                                         }
 
@@ -2012,8 +2224,10 @@ Item {
                                                                 functionHoverTooltip.hide();
                                                             }
                                                             if (tabPane.index === root.activeTabIndex) {
-                                                                root.updateCursorPosition();
-                                                                root.ensureCursorVisible();
+                                                                if (!root.isRestoringTab && !tabPane.isShifting && !root.isInitialTextLoading) {
+                                                                    root.updateCursorPosition();
+                                                                    root.ensureCursorVisible();
+                                                                }
                                                                 
                                                                 if (codeTextArea.selectedText && codeTextArea.selectedText.length >= 2) {
                                                                     root.updateSelectionOccurrences();
@@ -2025,7 +2239,11 @@ Item {
                                                                 }
                                                                 sessionSaveDebounceTimer.restart();
                                                                 if (suggestionModel.count > 0 && !autocompleteTimer.running) {
-                                                                    suggestionModel.clear();
+                                                                    var curPos = codeTextArea.cursorPosition;
+                                                                    var chAtCur = (curPos > 0 && curPos <= codeTextArea.text.length) ? codeTextArea.text.charAt(curPos - 1) : "";
+                                                                    if (chAtCur !== "." && !/[a-zA-Z0-9_]/.test(chAtCur)) {
+                                                                        suggestionModel.clear();
+                                                                    }
                                                                 }
                                                             }
                                                         }
@@ -2037,7 +2255,7 @@ Item {
                                                         }
 
                                                         onTextEdited: {
-                                                            if (root.isInitialTextLoading || root.isRestoringTab || root.isFoldingOperation) return;
+                                                            if (root.isInitialTextLoading || root.isRestoringTab || tabPane.isShifting || root.isFoldingOperation) return;
                                                             if (index >= 0 && index < tabModel.count) {
                                                                 var curTab = tabModel.get(index);
                                                                 if (curTab && !curTab.isDirty) {
@@ -2054,19 +2272,17 @@ Item {
                                                             if (typeof functionHoverTooltip !== "undefined" && functionHoverTooltip && functionHoverTooltip.isOpen) {
                                                                 functionHoverTooltip.hide();
                                                             }
-                                                            if (root.isInitialTextLoading || root.isRestoringTab || root.isFoldingOperation) return;
+                                                            if (root.isInitialTextLoading || root.isRestoringTab || tabPane.isShifting || root.isFoldingOperation) return;
                                                             if (index >= 0 && index < tabModel.count) {
                                                                 var curTab = tabModel.get(index);
                                                                 if (curTab) {
                                                                     // Coalesce backing slice update (60ms debounce) so typing has 0ms overhead
                                                                     backingSliceDebounceTimer.restart();
-                                                                    if (!tabPane.isVirtualized && tabPane.savedContent !== undefined && tabPane.savedContent !== "") {
-                                                                        if (codeTextArea.text !== tabPane.savedContent && !curTab.isDirty) {
-                                                                            tabModel.setProperty(index, "isDirty", true);
-                                                                            root.dirtyVersion++;
-                                                                            if (index === root.activeTabIndex) {
-                                                                                root.activeFileChanged(curTab.path || "", curTab.title || "", root.currentLanguage, true);
-                                                                            }
+                                                                    if (!curTab.isDirty) {
+                                                                        tabModel.setProperty(index, "isDirty", true);
+                                                                        root.dirtyVersion++;
+                                                                        if (index === root.activeTabIndex) {
+                                                                            root.activeFileChanged(curTab.path || "", curTab.title || "", root.currentLanguage, true);
                                                                         }
                                                                     }
                                                                 }
@@ -2081,7 +2297,8 @@ Item {
                                                             }
                                                             if (theme && theme.enableAutocomplete) {
                                                                 var curP = codeTextArea.cursorPosition;
-                                                                if (curP > 0 && codeTextArea.text.charAt(curP - 1) === ".") {
+                                                                var chBefore = (curP > 0 && curP <= codeTextArea.text.length) ? codeTextArea.text.charAt(curP - 1) : "";
+                                                                if (chBefore === "." || (curP < codeTextArea.text.length && codeTextArea.text.charAt(curP) === ".")) {
                                                                     autocompleteTimer.interval = 10;
                                                                     autocompleteTimer.restart();
                                                                 }
@@ -2096,11 +2313,15 @@ Item {
                                                         Keys.onPressed: function(event) { handleKeyPressInternal(event); }
 
                                                         function handleKeyPressInternal(event) {
-                                                            // Whole-line copy / paste behavior
+                                                            if (typeof functionHoverTooltip !== "undefined" && functionHoverTooltip && functionHoverTooltip.isOpen) {
+                                                                functionHoverTooltip.hide();
+                                                            }
+                                                            // Whole-line copy / cut / paste behavior
                                                             if ((event.modifiers & Qt.ControlModifier) && (event.key === Qt.Key_C)) {
                                                                 var sStart = codeTextArea.selectionStart;
                                                                 var sEnd = codeTextArea.selectionEnd;
-                                                                if (sStart === undefined || sEnd === undefined || sStart === sEnd) {
+                                                                var hasSel = (sStart !== undefined && sEnd !== undefined && sStart !== sEnd);
+                                                                if (!hasSel) {
                                                                     var docT = codeTextArea.text;
                                                                     var cPos = codeTextArea.cursorPosition;
                                                                     var lStart = docT.lastIndexOf("\n", cPos - 1) + 1;
@@ -2109,10 +2330,51 @@ Item {
                                                                     var lineCopy = docT.substring(lStart, lEnd) + "\n";
                                                                     root.copiedWholeLine = true;
                                                                     root.clipboardWholeLineText = lineCopy;
-                                                                    codeTextArea.select(lStart, lEnd < docT.length ? lEnd + 1 : lEnd);
+                                                                    if (typeof backend !== "undefined" && backend && backend.set_clipboard_text) {
+                                                                        backend.set_clipboard_text(lineCopy);
+                                                                    } else {
+                                                                        codeTextArea.select(lStart, lEnd < docT.length ? lEnd + 1 : lEnd);
+                                                                        codeTextArea.copy();
+                                                                        codeTextArea.deselect();
+                                                                        codeTextArea.cursorPosition = cPos;
+                                                                    }
+                                                                    event.accepted = true;
+                                                                    return;
+                                                                } else {
+                                                                    root.copiedWholeLine = false;
+                                                                    root.clipboardWholeLineText = "";
                                                                     codeTextArea.copy();
-                                                                    codeTextArea.deselect();
-                                                                    codeTextArea.cursorPosition = cPos;
+                                                                    event.accepted = true;
+                                                                    return;
+                                                                }
+                                                            }
+
+                                                            if ((event.modifiers & Qt.ControlModifier) && (event.key === Qt.Key_X)) {
+                                                                var xStart = codeTextArea.selectionStart;
+                                                                var xEnd = codeTextArea.selectionEnd;
+                                                                var hasXSel = (xStart !== undefined && xEnd !== undefined && xStart !== xEnd);
+                                                                if (!hasXSel) {
+                                                                    var docT = codeTextArea.text;
+                                                                    var cPos = codeTextArea.cursorPosition;
+                                                                    var lStart = docT.lastIndexOf("\n", cPos - 1) + 1;
+                                                                    var lEnd = docT.indexOf("\n", cPos);
+                                                                    if (lEnd === -1) lEnd = docT.length;
+                                                                    var cutEnd = (lEnd < docT.length && docT.charAt(lEnd) === "\n") ? lEnd + 1 : lEnd;
+                                                                    var lineCut = docT.substring(lStart, cutEnd);
+                                                                    if (!lineCut.endsWith("\n")) lineCut += "\n";
+                                                                    root.copiedWholeLine = true;
+                                                                    root.clipboardWholeLineText = lineCut;
+                                                                    if (typeof backend !== "undefined" && backend && backend.set_clipboard_text) {
+                                                                        backend.set_clipboard_text(lineCut);
+                                                                    }
+                                                                    codeTextArea.remove(lStart, cutEnd);
+                                                                    codeTextArea.cursorPosition = Math.min(lStart, codeTextArea.length);
+                                                                    event.accepted = true;
+                                                                    return;
+                                                                } else {
+                                                                    root.copiedWholeLine = false;
+                                                                    root.clipboardWholeLineText = "";
+                                                                    codeTextArea.cut();
                                                                     event.accepted = true;
                                                                     return;
                                                                 }
@@ -2122,12 +2384,23 @@ Item {
                                                                 var selS = codeTextArea.selectionStart;
                                                                 var selE = codeTextArea.selectionEnd;
                                                                 var hasSel = (selS !== undefined && selE !== undefined && selS !== selE);
+
+                                                                var currentSysClipboard = (typeof backend !== "undefined" && backend && backend.get_clipboard_text) ? backend.get_clipboard_text() : "";
+                                                                if (root.copiedWholeLine && root.clipboardWholeLineText && currentSysClipboard && currentSysClipboard !== root.clipboardWholeLineText) {
+                                                                    root.copiedWholeLine = false;
+                                                                    root.clipboardWholeLineText = "";
+                                                                }
+
                                                                 if (!hasSel && root.copiedWholeLine && root.clipboardWholeLineText) {
                                                                     var dText = codeTextArea.text;
                                                                     var curP = codeTextArea.cursorPosition;
                                                                     var lineSt = dText.lastIndexOf("\n", curP - 1) + 1;
                                                                     codeTextArea.insert(lineSt, root.clipboardWholeLineText);
                                                                     codeTextArea.cursorPosition = lineSt;
+                                                                    event.accepted = true;
+                                                                    return;
+                                                                } else {
+                                                                    codeTextArea.paste();
                                                                     event.accepted = true;
                                                                     return;
                                                                 }
@@ -2246,6 +2519,8 @@ Item {
                                                                         }
                                                                     }
                                                                     if (selPieces.length > 0 && typeof backend !== "undefined" && backend && backend.set_clipboard_text) {
+                                                                        root.copiedWholeLine = false;
+                                                                        root.clipboardWholeLineText = "";
                                                                         backend.set_clipboard_text(selPieces.join("\n"));
                                                                         event.accepted = true;
                                                                         return;
@@ -2392,8 +2667,11 @@ Item {
                                                                 if (event.key === Qt.Key_Backspace) {
                                                                     recordMultiCursorEditSnapshot();
                                                                     var cursors = getNormalizedCursors();
+                                                                    var isCtrl = !!(event.modifiers & Qt.ControlModifier);
+                                                                    var docT = codeTextArea.text;
                                                                     var deltas = [];
                                                                     var localPos = [];
+                                                                    var removeRanges = [];
 
                                                                     for (var i = 0; i < cursors.length; i++) {
                                                                         var cur = cursors[i];
@@ -2402,23 +2680,43 @@ Item {
                                                                         if (minP !== maxP) {
                                                                             deltas.push(-(maxP - minP));
                                                                             localPos.push(minP);
+                                                                            removeRanges.push({ start: minP, end: maxP });
                                                                         } else if (minP > 0) {
-                                                                            deltas.push(-1);
-                                                                            localPos.push(minP - 1);
+                                                                            if (isCtrl) {
+                                                                                var pos = minP;
+                                                                                while (pos > 0 && docT.charAt(pos - 1) !== '\n' && /\s/.test(docT.charAt(pos - 1))) {
+                                                                                    pos--;
+                                                                                }
+                                                                                if (pos > 0 && /[a-zA-Z0-9_]/.test(docT.charAt(pos - 1))) {
+                                                                                    while (pos > 0 && /[a-zA-Z0-9_]/.test(docT.charAt(pos - 1))) {
+                                                                                        pos--;
+                                                                                    }
+                                                                                } else if (pos > 0 && docT.charAt(pos - 1) !== '\n' && !/\s/.test(docT.charAt(pos - 1))) {
+                                                                                    while (pos > 0 && docT.charAt(pos - 1) !== '\n' && !/\s|[a-zA-Z0-9_]/.test(docT.charAt(pos - 1))) {
+                                                                                        pos--;
+                                                                                    }
+                                                                                } else if (pos === minP && pos > 0) {
+                                                                                    pos--;
+                                                                                }
+                                                                                deltas.push(-(minP - pos));
+                                                                                localPos.push(pos);
+                                                                                removeRanges.push({ start: pos, end: minP });
+                                                                            } else {
+                                                                                deltas.push(-1);
+                                                                                localPos.push(minP - 1);
+                                                                                removeRanges.push({ start: minP - 1, end: minP });
+                                                                            }
                                                                         } else {
                                                                             deltas.push(0);
                                                                             localPos.push(0);
+                                                                            removeRanges.push({ start: 0, end: 0 });
                                                                         }
                                                                     }
 
                                                                     for (var bi = cursors.length - 1; bi >= 0; bi--) {
-                                                                        var cur = cursors[bi];
-                                                                        var minP = Math.min(cur.start, cur.end);
-                                                                        var maxP = Math.max(cur.start, cur.end);
-                                                                        if (minP !== maxP) {
-                                                                            codeTextArea.remove(minP, maxP);
-                                                                        } else if (minP > 0) {
-                                                                            codeTextArea.remove(minP - 1, minP);
+                                                                        var rngB = removeRanges[bi];
+                                                                        if (rngB && rngB.start !== rngB.end) {
+                                                                            codeTextArea.remove(rngB.start, rngB.end);
                                                                         }
                                                                     }
 
@@ -2439,9 +2737,12 @@ Item {
                                                                 } else if (event.key === Qt.Key_Delete) {
                                                                     recordMultiCursorEditSnapshot();
                                                                     var cursors = getNormalizedCursors();
+                                                                    var isCtrl = !!(event.modifiers & Qt.ControlModifier);
+                                                                    var docT = codeTextArea.text;
+                                                                    var docLen = docT.length;
                                                                     var deltas = [];
                                                                     var localPos = [];
-                                                                    var docLen = codeTextArea.text.length;
+                                                                    var removeRanges = [];
 
                                                                     for (var i = 0; i < cursors.length; i++) {
                                                                         var cur = cursors[i];
@@ -2450,23 +2751,44 @@ Item {
                                                                         if (minP !== maxP) {
                                                                             deltas.push(-(maxP - minP));
                                                                             localPos.push(minP);
+                                                                            removeRanges.push({ start: minP, end: maxP });
                                                                         } else if (minP < docLen) {
-                                                                            deltas.push(-1);
-                                                                            localPos.push(minP);
+                                                                            if (isCtrl) {
+                                                                                var pos = minP;
+                                                                                while (pos < docLen && docT.charAt(pos) !== '\n' && /\s/.test(docT.charAt(pos))) {
+                                                                                    pos++;
+                                                                                }
+                                                                                if (pos < docLen && docT.charAt(pos) === '\n' && pos === minP) {
+                                                                                    pos++;
+                                                                                } else if (pos < docLen && /[a-zA-Z0-9_]/.test(docT.charAt(pos))) {
+                                                                                    while (pos < docLen && /[a-zA-Z0-9_]/.test(docT.charAt(pos))) {
+                                                                                        pos++;
+                                                                                    }
+                                                                                } else if (pos < docLen && docT.charAt(pos) !== '\n') {
+                                                                                    while (pos < docLen && docT.charAt(pos) !== '\n' && !/\s|[a-zA-Z0-9_]/.test(docT.charAt(pos))) {
+                                                                                        pos++;
+                                                                                    }
+                                                                                }
+                                                                                if (pos === minP && pos < docLen) pos = minP + 1;
+                                                                                deltas.push(-(pos - minP));
+                                                                                localPos.push(minP);
+                                                                                removeRanges.push({ start: minP, end: pos });
+                                                                            } else {
+                                                                                deltas.push(-1);
+                                                                                localPos.push(minP);
+                                                                                removeRanges.push({ start: minP, end: minP + 1 });
+                                                                            }
                                                                         } else {
                                                                             deltas.push(0);
                                                                             localPos.push(minP);
+                                                                            removeRanges.push({ start: minP, end: minP });
                                                                         }
                                                                     }
 
                                                                     for (var di = cursors.length - 1; di >= 0; di--) {
-                                                                        var cur = cursors[di];
-                                                                        var minP = Math.min(cur.start, cur.end);
-                                                                        var maxP = Math.max(cur.start, cur.end);
-                                                                        if (minP !== maxP) {
-                                                                            codeTextArea.remove(minP, maxP);
-                                                                        } else if (minP < codeTextArea.text.length) {
-                                                                            codeTextArea.remove(minP, minP + 1);
+                                                                        var rngD = removeRanges[di];
+                                                                        if (rngD && rngD.start !== rngD.end) {
+                                                                            codeTextArea.remove(rngD.start, rngD.end);
                                                                         }
                                                                     }
 
@@ -2662,13 +2984,27 @@ Item {
                                                                     "'": "'",
                                                                     "`": "`"
                                                                 };
-                                                                var closingChars = [")", "]", "}", "\"", "'", "`"];
+                                                                var closingChars = [")", "]", "}", "\"", "'", "`", ">"];
 
-                                                                // Over-type existing closing character
+                                                                // Over-type existing closing character (including generic '>')
                                                                 if (closingChars.indexOf(event.text) !== -1 && pos < docT.length && docT.charAt(pos) === event.text) {
                                                                     codeTextArea.cursorPosition = pos + 1;
                                                                     event.accepted = true;
                                                                     return;
+                                                                }
+
+                                                                // Auto complete <> generic brackets after identifiers (e.g. GetComponent<T>, List<T>)
+                                                                if (event.text === "<") {
+                                                                    var charBefore = pos > 0 ? docT.charAt(pos - 1) : "";
+                                                                    var nextCh = pos < docT.length ? docT.charAt(pos) : "";
+                                                                    if (charBefore && /[a-zA-Z0-9_]/.test(charBefore)) {
+                                                                        if (!nextCh || /\s|[)\]};:,\(]/.test(nextCh)) {
+                                                                            codeTextArea.insert(pos, "<>");
+                                                                            codeTextArea.cursorPosition = pos + 1;
+                                                                            event.accepted = true;
+                                                                            return;
+                                                                        }
+                                                                    }
                                                                 }
 
                                                                 // Auto insert pair
@@ -2683,8 +3019,10 @@ Item {
                                                                 }
                                                             }
 
-                                                            // 4.2 HTML / XML Auto Close Tag on '>'
-                                                            if (event.text === ">") {
+                                                            // 4.2 HTML / XML Auto Close Tag on '>' (Strictly restricted to markup languages)
+                                                            var curLang = (root.currentLanguageId || "").toLowerCase();
+                                                            var isHtmlXmlLang = (curLang === "html" || curLang === "htm" || curLang === "xml" || curLang === "xhtml" || curLang === "svg" || curLang === "vue" || curLang === "jsx" || curLang === "tsx");
+                                                            if (isHtmlXmlLang && event.text === ">") {
                                                                 var curPosTag = codeTextArea.cursorPosition;
                                                                 var fullDocTag = codeTextArea.text;
                                                                 var lineStartTag = fullDocTag.lastIndexOf("\n", curPosTag - 1) + 1;
@@ -2742,9 +3080,9 @@ Item {
 
                                                             // 6. Trigger Autocomplete on typing word characters, backspacing, or dot
                                                             if (theme && theme.enableAutocomplete) {
-                                                                if (event.key === Qt.Key_Backspace || event.key === Qt.Key_Delete || (event.text && event.text.length === 1 && /[a-zA-Z0-9_\.]/.test(event.text))) {
-                                                                    if (event.text === ".") {
-                                                                        autocompleteTimer.interval = 40;
+                                                                if (event.key === Qt.Key_Backspace || event.key === Qt.Key_Delete || event.key === Qt.Key_Period || (event.text && event.text.length === 1 && /[a-zA-Z0-9_\.]/.test(event.text))) {
+                                                                    if (event.text === "." || event.key === Qt.Key_Period) {
+                                                                        autocompleteTimer.interval = 10;
                                                                     } else {
                                                                         autocompleteTimer.interval = 200;
                                                                     }
@@ -2755,6 +3093,109 @@ Item {
 
                                                         Keys.onReleased: function(event) {
                                                             root.ensureCursorVisible();
+                                                        }
+                                                    }
+
+                                                    // Real-time VS Code wavy red squiggly underlines for syntax problems & diagnostics
+                                                    Canvas {
+                                                        id: diagnosticsSquiggleCanvas
+                                                        anchors.fill: parent
+                                                        z: 2
+                                                        enabled: false
+                                                        renderTarget: Canvas.FramebufferObject
+                                                        renderStrategy: Canvas.Threaded
+
+                                                        Connections {
+                                                            target: root
+                                                            function onDiagnosticsVersionChanged() { diagnosticsSquiggleCanvas.requestPaint(); }
+                                                            function onActiveTabIndexChanged() { diagnosticsSquiggleCanvas.requestPaint(); }
+                                                        }
+                                                        Connections {
+                                                            target: codeTextArea
+                                                            function onWidthChanged() { diagnosticsSquiggleCanvas.requestPaint(); }
+                                                        }
+
+                                                        onPaint: {
+                                                            var ctx = getContext("2d");
+                                                            ctx.reset();
+                                                            ctx.clearRect(0, 0, width, height);
+
+                                                            if (!root.currentDiagnostics || root.currentDiagnostics.length === 0) return;
+                                                            var curFile = root.activeFilePath || root.activeFileName || "";
+                                                            if (!curFile) return;
+
+                                                            var curFileNorm = curFile.replace(/\\/g, "/").toLowerCase();
+                                                            var curBaseName = curFileNorm.split("/").pop();
+
+                                                            var lineH = tabPane.paneLineHeight > 0 ? tabPane.paneLineHeight : 18.0;
+                                                            var charW = tabPane.paneCharWidth > 0 ? tabPane.paneCharWidth : 7.8;
+                                                            var textStr = codeTextArea.text || "";
+
+                                                            for (var d = 0; d < root.currentDiagnostics.length; d++) {
+                                                                var diag = root.currentDiagnostics[d];
+                                                                if (!diag) continue;
+
+                                                                var diagPath = (diag.filePath || diag.file || "").replace(/\\/g, "/").toLowerCase();
+                                                                var diagBase = diagPath.split("/").pop();
+                                                                if (diagPath && curFileNorm !== diagPath && curBaseName !== diagBase && !curFileNorm.endsWith(diagPath) && !diagPath.endsWith(curBaseName)) {
+                                                                    continue;
+                                                                }
+
+                                                                var line = diag.line || 1;
+                                                                var col = diag.column || 1;
+                                                                var len = diag.length || 1;
+                                                                var sev = (diag.severity || "error").toLowerCase();
+
+                                                                var lineY = codeTextArea.topPadding + (line - 1) * lineH;
+                                                                var underlineY = lineY + lineH - 2;
+
+                                                                var startX = codeTextArea.leftPadding + Math.max(0, col - 1) * charW;
+                                                                var tokenLen = Math.max(1, len);
+                                                                var endX = startX + tokenLen * charW;
+
+                                                                if (typeof codeTextArea.positionToRectangle === "function" && textStr.length > 0) {
+                                                                    var charIdx = 0;
+                                                                    var cl = 1;
+                                                                    while (charIdx < textStr.length && cl < line) {
+                                                                        if (textStr.charAt(charIdx) === '\n') cl++;
+                                                                        charIdx++;
+                                                                    }
+                                                                    var targetChar = charIdx + Math.max(0, col - 1);
+                                                                    if (targetChar < textStr.length) {
+                                                                        var r1 = codeTextArea.positionToRectangle(targetChar);
+                                                                        var r2 = codeTextArea.positionToRectangle(Math.min(textStr.length, targetChar + tokenLen));
+                                                                        if (r1 && r1.height > 0) {
+                                                                            startX = r1.x;
+                                                                            endX = (r2 && r2.x > r1.x) ? r2.x : (startX + Math.max(charW * tokenLen, 8));
+                                                                            underlineY = r1.y + r1.height - 2;
+                                                                        }
+                                                                    }
+                                                                }
+
+                                                                if (endX <= startX) endX = startX + Math.max(charW, 8);
+
+                                                                // Draw VS Code wavy red/yellow squiggly line
+                                                                ctx.beginPath();
+                                                                ctx.strokeStyle = (sev === "warning") ? "#cca700" : (sev === "info" ? "#3794ff" : "#f14c4c");
+                                                                ctx.lineWidth = 1.3;
+                                                                ctx.lineCap = "round";
+
+                                                                var waveW = 4;
+                                                                var waveH = 2.0;
+                                                                var curX = startX;
+                                                                var up = true;
+                                                                ctx.moveTo(startX, underlineY);
+
+                                                                while (curX < endX) {
+                                                                    var nextX = Math.min(curX + waveW, endX);
+                                                                    var midX = curX + (nextX - curX) / 2;
+                                                                    var ctrlY = up ? (underlineY - waveH) : (underlineY + waveH);
+                                                                    ctx.quadraticCurveTo(midX, ctrlY, nextX, underlineY);
+                                                                    curX = nextX;
+                                                                    up = !up;
+                                                                }
+                                                                ctx.stroke();
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -2819,6 +3260,7 @@ Item {
                             anchors.fill: parent
                             acceptedButtons: Qt.RightButton
                             hoverEnabled: false
+                            visible: isHolding
                             z: 50
 
                             property real pressX: 0
@@ -2826,6 +3268,9 @@ Item {
                             property bool isHolding: false
 
                             function handleRightClickPress(posX, posY) {
+                                if (typeof functionHoverTooltip !== "undefined" && functionHoverTooltip) {
+                                    functionHoverTooltip.hide();
+                                }
                                 pressX = posX;
                                 pressY = posY;
                                 var useRadial = !theme || theme.contextMenuStyle !== "standard";
@@ -2909,12 +3354,21 @@ Item {
                         Menu {
                             id: standardContextMenu
                             z: 115
+                            enter: Transition {
+                                NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
+                                NumberAnimation { property: "scale"; from: 0.95; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
+                            }
+                            exit: Transition {
+                                NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 60; easing.type: Easing.InQuad }
+                                NumberAnimation { property: "scale"; from: 1.0; to: 0.96; duration: 60; easing.type: Easing.InQuad }
+                            }
 
                             background: Rectangle {
                                 implicitWidth: 240
-                                color: theme ? theme.bgPopup : "#252526"
-                                border.color: theme ? theme.borderNormal : "#333333"
-                                radius: theme ? theme.radiusSm : 3
+                                color: (theme && theme.bgPopup && theme.bgPopup !== "#130F15" && theme.bgPopup !== "#000000") ? theme.bgPopup : "#221e25"
+                                border.color: "#4a4a52"
+                                border.width: 1
+                                radius: 4
                             }
 
                             Action {
@@ -2934,11 +3388,19 @@ Item {
                             }
                             Action {
                                 text: "Cut\tCtrl+X"
-                                onTriggered: if (root.codeTextArea) root.codeTextArea.cut()
+                                onTriggered: {
+                                    root.copiedWholeLine = false;
+                                    root.clipboardWholeLineText = "";
+                                    if (root.codeTextArea) root.codeTextArea.cut();
+                                }
                             }
                             Action {
                                 text: "Copy\tCtrl+C"
-                                onTriggered: if (root.codeTextArea) root.codeTextArea.copy()
+                                onTriggered: {
+                                    root.copiedWholeLine = false;
+                                    root.clipboardWholeLineText = "";
+                                    if (root.codeTextArea) root.codeTextArea.copy();
+                                }
                             }
                             Action {
                                 text: "Paste\tCtrl+V"
@@ -2998,49 +3460,66 @@ Item {
                         Dialog {
                             id: unsavedChangesDialog
                             modal: true
+                            enter: Transition {
+                                NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
+                                NumberAnimation { property: "scale"; from: 0.95; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
+                            }
+                            exit: Transition {
+                                NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 60; easing.type: Easing.InQuad }
+                                NumberAnimation { property: "scale"; from: 1.0; to: 0.96; duration: 60; easing.type: Easing.InQuad }
+                            }
                             focus: true
                             anchors.centerIn: parent
-                            width: 420
+                            width: 460
+                            padding: 24
+                            topPadding: 22
+                            bottomPadding: 24
+                            leftPadding: 24
+                            rightPadding: 24
                             standardButtons: Dialog.NoButton
                             closePolicy: Popup.CloseOnEscape
+                            onClosed: root.pendingCloseTabIndex = -1
+
+                            Overlay.modal: Rectangle {
+                                color: "#d9000000"
+                            }
 
                             readonly property string tabTitle: (root.pendingCloseTabIndex >= 0 && root.pendingCloseTabIndex < tabModel.count) ? (tabModel.get(root.pendingCloseTabIndex).title || "Untitled") : ""
 
                             background: Rectangle {
-                                color: theme ? theme.bgPopup : "#252526"
-                                border.color: theme ? theme.borderNormal : "#3c3c3c"
+                                color: theme ? theme.bgPopup : "#1f1f23"
+                                border.color: theme ? theme.borderNormal : "#3c3c44"
                                 border.width: 1
-                                radius: theme ? theme.radiusSm : 4
-                            }
+                                radius: theme ? theme.radiusMd : 8
 
-                            header: Item {
-                                height: 36
+                                // Drop shadow glow
                                 Rectangle {
                                     anchors.fill: parent
-                                    color: theme ? theme.bgHeader : "#1e1e1e"
-                                    radius: theme ? theme.radiusSm : 4
-                                    Rectangle {
-                                        anchors.bottom: parent.bottom
-                                        anchors.left: parent.left
-                                        anchors.right: parent.right
-                                        height: 1
-                                        color: theme ? theme.borderSubtle : "#333333"
-                                    }
-                                    Text {
-                                        anchors.left: parent.left
-                                        anchors.leftMargin: 16
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        text: "Pod Studio"
-                                        font.bold: true
-                                        font.pixelSize: 12
-                                        color: theme ? theme.textBright : "#ffffff"
-                                    }
+                                    anchors.margins: -4
+                                    radius: 12
+                                    color: "transparent"
+                                    border.color: "#000000"
+                                    opacity: 0.6
+                                    z: -1
                                 }
                             }
 
                             contentItem: ColumnLayout {
-                                spacing: 12
+                                id: unsavedDialogContentCol
+                                spacing: 14
                                 Layout.fillWidth: true
+
+                                RowLayout {
+                                    spacing: 8
+                                    Layout.fillWidth: true
+
+                                    Text {
+                                        text: "Pod Studio"
+                                        font.bold: true
+                                        font.pixelSize: 13
+                                        color: theme ? theme.textBright : "#ffffff"
+                                    }
+                                }
 
                                 Text {
                                     text: "Do you want to save the changes you made to " + unsavedChangesDialog.tabTitle + "?"
@@ -3059,18 +3538,38 @@ Item {
                                     Layout.fillWidth: true
                                 }
 
-                                Item { Layout.preferredHeight: 4 }
+                                Item { Layout.preferredHeight: 6 }
 
                                 RowLayout {
                                     Layout.alignment: Qt.AlignRight
-                                    spacing: 8
+                                    spacing: 10
 
                                     // Save button
                                     Rectangle {
-                                        width: 76
-                                        height: 28
-                                        radius: 3
-                                        color: saveMa.containsMouse ? (theme ? theme.accentHover : "#106ebe") : (theme ? theme.accent : "#0078d4")
+                                        width: 86
+                                        height: 32
+                                        radius: 4
+                                        color: saveMa.pressed ? Qt.darker(theme ? theme.accent : "#0078d4", 1.15) : (saveMa.containsMouse ? Qt.lighter(theme ? theme.accent : "#0078d4", 1.18) : (theme ? theme.accent : "#0078d4"))
+                                        border.color: saveMa.containsMouse ? "#ffffff" : "transparent"
+                                        border.width: 1
+                                        scale: saveMa.pressed ? 0.96 : (saveMa.containsMouse ? 1.03 : 1.0)
+
+                                        Behavior on color { ColorAnimation { duration: 120 } }
+                                        Behavior on border.color { ColorAnimation { duration: 120 } }
+                                        Behavior on scale { NumberAnimation { duration: 100; easing.type: Easing.OutQuad } }
+
+                                        // Subtle hover accent shadow glow
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            anchors.margins: -2
+                                            radius: 6
+                                            color: "transparent"
+                                            border.color: theme ? theme.accent : "#0078d4"
+                                            opacity: saveMa.containsMouse ? 0.45 : 0.0
+                                            z: -1
+                                            Behavior on opacity { NumberAnimation { duration: 120 } }
+                                        }
+
                                         Text {
                                             anchors.centerIn: parent
                                             text: "Save"
@@ -3085,10 +3584,18 @@ Item {
                                             cursorShape: Qt.PointingHandCursor
                                             onClicked: {
                                                 var idx = root.pendingCloseTabIndex;
+                                                root.pendingCloseTabIndex = -1;
                                                 unsavedChangesDialog.close();
                                                 if (idx >= 0 && idx < tabModel.count) {
-                                                    root.saveFile();
-                                                    root.closeTab(idx, true);
+                                                    root.switchToTab(idx);
+                                                    var tab = tabModel.get(idx);
+                                                    if (tab && tab.path) {
+                                                        root.saveCurrentFile();
+                                                        root.closeTab(idx, true);
+                                                    } else {
+                                                        root.pendingCloseAfterSaveAs = true;
+                                                        root.saveAsRequested();
+                                                    }
                                                 }
                                             }
                                         }
@@ -3096,17 +3603,25 @@ Item {
 
                                     // Don't Save button
                                     Rectangle {
-                                        width: 86
-                                        height: 28
-                                        radius: 3
-                                        color: dontSaveMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#37373d") : (theme ? theme.bgSurface : "#2a2d2e")
-                                        border.color: theme ? theme.borderNormal : "#3c3c3c"
+                                        width: 102
+                                        height: 32
+                                        radius: 4
+                                        color: dontSaveMa.pressed ? Qt.darker(theme ? theme.bgSurfaceActive : "#37373d", 1.1) : (dontSaveMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#37373d") : (theme ? theme.bgSurface : "#2a2d2e"))
+                                        border.color: dontSaveMa.containsMouse ? (theme ? theme.error : "#f87171") : (theme ? theme.borderNormal : "#3c3c3c")
                                         border.width: 1
+                                        scale: dontSaveMa.pressed ? 0.96 : (dontSaveMa.containsMouse ? 1.03 : 1.0)
+
+                                        Behavior on color { ColorAnimation { duration: 120 } }
+                                        Behavior on border.color { ColorAnimation { duration: 120 } }
+                                        Behavior on scale { NumberAnimation { duration: 100; easing.type: Easing.OutQuad } }
+
                                         Text {
                                             anchors.centerIn: parent
                                             text: "Don't Save"
-                                            color: theme ? theme.textBright : "#ffffff"
+                                            color: dontSaveMa.containsMouse ? (theme ? theme.error : "#f87171") : (theme ? theme.textBright : "#ffffff")
                                             font.pixelSize: 11
+                                            font.bold: dontSaveMa.containsMouse
+                                            Behavior on color { ColorAnimation { duration: 120 } }
                                         }
                                         MouseArea {
                                             id: dontSaveMa
@@ -3115,6 +3630,7 @@ Item {
                                             cursorShape: Qt.PointingHandCursor
                                             onClicked: {
                                                 var idx = root.pendingCloseTabIndex;
+                                                root.pendingCloseTabIndex = -1;
                                                 unsavedChangesDialog.close();
                                                 if (idx >= 0 && idx < tabModel.count) {
                                                     root.closeTab(idx, true);
@@ -3125,17 +3641,25 @@ Item {
 
                                     // Cancel button
                                     Rectangle {
-                                        width: 70
-                                        height: 28
-                                        radius: 3
-                                        color: cancelMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#37373d") : (theme ? theme.bgSurface : "#2a2d2e")
-                                        border.color: theme ? theme.borderNormal : "#3c3c3c"
+                                        width: 82
+                                        height: 32
+                                        radius: 4
+                                        color: cancelMa.pressed ? Qt.darker(theme ? theme.bgSurfaceActive : "#37373d", 1.1) : (cancelMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#37373d") : (theme ? theme.bgSurface : "#2a2d2e"))
+                                        border.color: cancelMa.containsMouse ? (theme ? theme.accent : "#38bdf8") : (theme ? theme.borderNormal : "#3c3c3c")
                                         border.width: 1
+                                        scale: cancelMa.pressed ? 0.96 : (cancelMa.containsMouse ? 1.03 : 1.0)
+
+                                        Behavior on color { ColorAnimation { duration: 120 } }
+                                        Behavior on border.color { ColorAnimation { duration: 120 } }
+                                        Behavior on scale { NumberAnimation { duration: 100; easing.type: Easing.OutQuad } }
+
                                         Text {
                                             anchors.centerIn: parent
                                             text: "Cancel"
-                                            color: theme ? theme.textPrimary : "#cccccc"
+                                            color: cancelMa.containsMouse ? (theme ? theme.textBright : "#ffffff") : (theme ? theme.textPrimary : "#cccccc")
                                             font.pixelSize: 11
+                                            font.bold: cancelMa.containsMouse
+                                            Behavior on color { ColorAnimation { duration: 120 } }
                                         }
                                         MouseArea {
                                             id: cancelMa
@@ -3158,7 +3682,15 @@ Item {
                             objectName: "autocompletePopup"
                             width: 220
                             height: Math.min(180, suggestionModel.count * 24 + 8)
-                            visible: suggestionModel.count > 0
+                            visible: opacity > 0.001
+                            opacity: (suggestionModel.count > 0) ? 1.0 : 0.0
+                            scale: (suggestionModel.count > 0) ? 1.0 : 0.95
+                            Behavior on opacity {
+                                NumberAnimation { duration: 75; easing.type: Easing.OutQuad }
+                            }
+                            Behavior on scale {
+                                NumberAnimation { duration: 75; easing.type: Easing.OutQuad }
+                            }
                             radius: theme ? theme.radiusSm : 3
                             color: theme ? theme.bgPopup : "#252526"
                             border.color: theme ? theme.borderNormal : "#333333"
@@ -3985,8 +4517,12 @@ Item {
         } else if (actionId === "save") {
             root.saveActiveFile();
         } else if (actionId === "copy") {
+            root.copiedWholeLine = false;
+            root.clipboardWholeLineText = "";
             if (codeTextArea) codeTextArea.copy();
         } else if (actionId === "cut") {
+            root.copiedWholeLine = false;
+            root.clipboardWholeLineText = "";
             if (codeTextArea) codeTextArea.cut();
         } else if (actionId === "paste") {
             if (codeTextArea) codeTextArea.paste();
@@ -4053,7 +4589,7 @@ Item {
                 if (root.activeTabIndex >= 0 && root.activeTabIndex < tabModel.count) {
                     tabModel.setProperty(root.activeTabIndex, "isDirty", true);
                 }
-                root.isCurrentFileDirty = true;
+                root.dirtyVersion++;
                 if (typeof mainWindow !== "undefined" && mainWindow.showNotification) {
                     mainWindow.showNotification("JSON formatted successfully", "success", "Formatter", 2500);
                 }
@@ -4197,7 +4733,7 @@ Item {
                 if (root.activeTabIndex >= 0 && root.activeTabIndex < tabModel.count) {
                     tabModel.setProperty(root.activeTabIndex, "isDirty", true);
                 }
-                root.isCurrentFileDirty = true;
+                root.dirtyVersion++;
                 if (typeof mainWindow !== "undefined" && mainWindow.showNotification) {
                     mainWindow.showNotification(formatResult.message || "Formatted successfully.", "success", "Formatter", 2500);
                 }
@@ -4471,7 +5007,9 @@ Item {
     }
 
     function ensureCursorVisible() {
-        if (!codeTextArea) return;
+        if (!codeTextArea || root.isRestoringTab || root.isInitialTextLoading) return;
+        var pane = root.activeEditorPane;
+        if (pane && pane.isShifting) return;
         var r = codeTextArea.positionToRectangle(codeTextArea.cursorPosition);
         if (!r || r.height <= 0) {
             r = codeTextArea.cursorRectangle;
@@ -4669,13 +5207,11 @@ Item {
         }
 
         var initialContent = content || "";
-        if (typeof backend !== "undefined" && backend && backend.get_backing_total_lines && backend.get_backing_slice) {
-            var totLines = backend.get_backing_total_lines(path);
-            if (totLines > 250) {
-                var initSlice = backend.get_backing_slice(path, 0, 400);
-                if (initSlice && initSlice.text !== undefined) {
-                    initialContent = initSlice.text;
-                }
+        var totLines = (typeof backend !== "undefined" && backend && backend.get_backing_total_lines) ? backend.get_backing_total_lines(path) : 1;
+        if (totLines > 1500 && typeof backend !== "undefined" && backend && backend.get_backing_slice) {
+            var initSlice = backend.get_backing_slice(path, 0, Math.min(totLines - 1, 100));
+            if (initSlice && initSlice.text !== undefined) {
+                initialContent = initSlice.text;
             }
         }
 
@@ -4724,6 +5260,9 @@ Item {
                     codeMinimap.setTabAndText(path, content || initialContent);
                 }
                 minimapDeferredUpdateTimer.restart();
+                if (typeof sessionSaveDebounceTimer !== "undefined" && sessionSaveDebounceTimer) {
+                    sessionSaveDebounceTimer.restart();
+                }
                 console.log("[Timing] Editor fully responsive");
             });
         }
@@ -4908,12 +5447,13 @@ Item {
             var fullDoc = backend.get_backing_text(pane.tabKey);
             if (fullDoc !== undefined && fullDoc !== null && fullDoc.length > 0) return fullDoc;
         }
-        if (!codeTextArea) return "";
+        var activeArea = root.codeTextArea;
+        if (!activeArea) return "";
         var keys = Object.keys(root.foldedMap);
         if (keys.length === 0) {
-            return codeTextArea.text;
+            return activeArea.text;
         }
-        var lines = codeTextArea.text.split("\n");
+        var lines = activeArea.text.split("\n");
         var reconstructed = [];
         for (var i = 0; i < lines.length; i++) {
             var curLine = lines[i];
@@ -4935,9 +5475,10 @@ Item {
     }
 
     function recalculateFoldableLines() {
-        var text = codeTextArea ? codeTextArea.text : "";
+        var text = root.getActiveEditorContent();
         if (!text) {
             root.foldableLinesMap = {};
+            root.foldVersion++;
             return;
         }
         var map = {};
@@ -5083,6 +5624,7 @@ Item {
         }
 
         root.foldableLinesMap = map;
+        root.foldVersion++;
     }
 
     function getFoldChevron(lineNum) {
@@ -5092,8 +5634,9 @@ Item {
     }
 
     function toggleFoldAtLine(lineNum) {
-        if (lineNum < 1 || !codeTextArea) return;
-        var text = codeTextArea.text;
+        var activeArea = root.codeTextArea;
+        if (lineNum < 1 || !activeArea) return;
+        var text = activeArea.text;
         if (!text) return;
         var lines = text.split("\n");
         if (lineNum > lines.length) return;
@@ -5126,7 +5669,7 @@ Item {
                 }
             }
             root.foldedMap = newMap;
-            codeTextArea.text = lines.join("\n");
+            activeArea.text = lines.join("\n");
         } else {
             // FOLD: Find block boundary from foldableLinesMap or compute boundary
             var foldData = root.foldableLinesMap ? root.foldableLinesMap[lineNum] : null;
@@ -5189,7 +5732,7 @@ Item {
 
                 lines[startIdx] = curLine + " /* ... */";
                 lines.splice(startIdx + 1, hidden.length);
-                codeTextArea.text = lines.join("\n");
+                activeArea.text = lines.join("\n");
             }
         }
 
@@ -5204,6 +5747,8 @@ Item {
         if (index < 0 || index >= tabModel.count) {
             return;
         }
+
+        if (typeof functionHoverTooltip !== "undefined" && functionHoverTooltip) functionHoverTooltip.hide();
 
         if (typeof autocompleteTimer !== "undefined" && autocompleteTimer) autocompleteTimer.stop();
         if (typeof textChangeDebounceTimer !== "undefined" && textChangeDebounceTimer) textChangeDebounceTimer.stop();
@@ -5291,8 +5836,15 @@ Item {
         }
     }
 
+    function closeActiveTab() {
+        if (root.activeTabIndex >= 0 && root.activeTabIndex < tabModel.count) {
+            root.closeTab(root.activeTabIndex);
+        }
+    }
+
     function closeTab(index, force) {
         if (index < 0 || index >= tabModel.count) return;
+        if (typeof functionHoverTooltip !== "undefined" && functionHoverTooltip) functionHoverTooltip.hide();
 
         var tab = tabModel.get(index);
         if (tab && tab.isDirty && force !== true) {
@@ -5303,6 +5855,7 @@ Item {
 
         var wasActive = (index === root.activeTabIndex);
         var wasSecondary = (index === root.secondaryTabIndex);
+        var closedPath = tab ? (tab.path || "") : "";
 
         root.isRestoringTab = true;
         try {
@@ -5372,6 +5925,12 @@ Item {
             }
         } finally {
             root.isRestoringTab = false;
+            if (typeof sessionSaveDebounceTimer !== "undefined" && sessionSaveDebounceTimer) {
+                sessionSaveDebounceTimer.restart();
+            }
+            if (closedPath && typeof backend !== "undefined" && backend && backend.cleanup_closed_tab) {
+                backend.cleanup_closed_tab(closedPath);
+            }
         }
     }
 
@@ -5481,6 +6040,10 @@ Item {
         }
     }
 
+    function saveFile() {
+        return saveCurrentFile();
+    }
+
     function saveCurrentFile() {
         if (!root.currentTab) return false;
 
@@ -5570,6 +6133,11 @@ Item {
                 backend.register_text_area(root.codeTextArea, cleanPath, langObj.id);
             }
             root.activeFileChanged(cleanPath, fileName, root.currentLanguage, false);
+        }
+
+        if (root.pendingCloseAfterSaveAs) {
+            root.pendingCloseAfterSaveAs = false;
+            root.closeTab(root.activeTabIndex, true);
         }
     }
 
@@ -5702,6 +6270,7 @@ Item {
     }
 
     function showFind(showReplace) {
+        if (typeof functionHoverTooltip !== "undefined" && functionHoverTooltip) functionHoverTooltip.hide();
         findReplaceBar.isReplaceMode = showReplace;
         // Strictly search ONLY the actual editor document (codeTextArea)
         if (root.codeTextArea && root.codeTextArea.selectedText && root.codeTextArea.selectedText.indexOf("\n") === -1) {
@@ -5913,7 +6482,7 @@ Item {
 
         // Fast O(1) local substring extraction
         var chunk = codeTextArea.getText(Math.max(0, pos - 50), pos);
-        var dotMatch = chunk.match(/([a-zA-Z_][a-zA-Z0-9_]*)\.([a-zA-Z0-9_]*)$/);
+        var dotMatch = chunk.match(/([a-zA-Z_][a-zA-Z0-9_\.]*)\.([a-zA-Z0-9_]*)$/);
         var match = chunk.match(/[a-zA-Z0-9_]+$/);
         var prefix = dotMatch ? dotMatch[2] : (match ? match[0] : "");
         var targetObj = dotMatch ? dotMatch[1] : "";
@@ -5961,23 +6530,53 @@ Item {
                 }
             }
         } else {
-            // Instant built-in member completion on typing dot (zero-latency)
+            // Instant DGX Extension Context member completion on typing dot
             var sdkMembers = {
-                "ctx": ["notifications", "shortcuts", "audio", "ui", "theme", "editor", "system", "terminal", "dialogs", "settings", "clipboard", "timers", "particles"],
-                "_ctx": ["notifications", "shortcuts", "audio", "ui", "theme", "editor", "system", "terminal", "dialogs", "settings", "clipboard", "timers", "particles"],
+                "ctx": ["audio", "shortcuts", "notifications", "ui", "theme", "editor", "system", "terminal", "dialogs", "settings", "clipboard", "timers", "particles"],
+                "_ctx": ["audio", "shortcuts", "notifications", "ui", "theme", "editor", "system", "terminal", "dialogs", "settings", "clipboard", "timers", "particles"],
                 "audio": ["set_music_volume", "get_music_volume", "volume_up", "volume_down", "play_sound", "beep"],
+                "ctx.audio": ["set_music_volume", "get_music_volume", "volume_up", "volume_down", "play_sound", "beep"],
                 "shortcuts": ["register"],
+                "ctx.shortcuts": ["register"],
                 "notifications": ["show"],
+                "ctx.notifications": ["show"],
                 "theme": ["get_color", "get_theme_name", "is_dark"],
+                "ctx.theme": ["get_color", "get_theme_name", "is_dark"],
                 "editor": ["get_active_text", "set_active_text", "get_cursor_position", "insert_text"],
+                "ctx.editor": ["get_active_text", "set_active_text", "get_cursor_position", "insert_text"],
                 "system": ["get_platform", "get_hostname", "get_memory_usage", "get_cpu_usage"],
+                "ctx.system": ["get_platform", "get_hostname", "get_memory_usage", "get_cpu_usage"],
                 "terminal": ["execute", "clear", "write"],
+                "ctx.terminal": ["execute", "clear", "write"],
                 "clipboard": ["get_text", "set_text"],
+                "ctx.clipboard": ["get_text", "set_text"],
+                "dialogs": ["alert", "confirm", "open_file", "save_file", "select_folder"],
+                "ctx.dialogs": ["alert", "confirm", "open_file", "save_file", "select_folder"],
                 "console": ["log", "warn", "error", "info", "debug", "trace"],
                 "math": ["abs", "ceil", "floor", "round", "max", "min", "pow", "sqrt", "random"]
             };
             var targetLower = targetObj.toLowerCase();
-            var members = sdkMembers[targetLower] || sdkMembers[targetObj] || [];
+            var lastSegment = targetLower.split(".").pop();
+            var members = sdkMembers[targetLower] || sdkMembers[lastSegment] || sdkMembers[targetObj] || [];
+
+            // Dynamically harvest dot accesses for targetObj from surrounding text buffer (excluding active cursor token)
+            if (members.length === 0) {
+                var escapedTarget = escapeRegExp(targetObj);
+                var dynDotRegex = new RegExp("\\b" + escapedTarget + "\\.([a-zA-Z_][a-zA-Z0-9_]*)", "g");
+                var winStart = Math.max(0, pos - 4000);
+                var winEnd = Math.min(codeTextArea.length, pos + 4000);
+                var tokenStart = Math.max(winStart, pos - dotMatch[0].length);
+                var beforeToken = codeTextArea.getText(winStart, tokenStart);
+                var afterCursor = codeTextArea.getText(pos, winEnd).replace(/^[a-zA-Z0-9_]*/, "");
+                var surroundingText = beforeToken + " " + afterCursor;
+                var matchHarvest;
+                while ((matchHarvest = dynDotRegex.exec(surroundingText)) !== null) {
+                    var harvMember = matchHarvest[1];
+                    if (harvMember && members.indexOf(harvMember) === -1) {
+                        members.push(harvMember);
+                    }
+                }
+            }
             for (var mIdx = 0; mIdx < members.length; mIdx++) {
                 var mem = members[mIdx];
                 if (!seen[mem] && (prefixLower === "" || mem.toLowerCase().startsWith(prefixLower)) && mem !== prefix) {
@@ -6012,21 +6611,26 @@ Item {
         if (pos <= 0) return;
 
         var chunk = codeTextArea.getText(Math.max(0, pos - 50), pos);
-        var dotMatch = chunk.match(/([a-zA-Z_][a-zA-Z0-9_]*)\.([a-zA-Z0-9_]*)$/);
+        var dotMatch = chunk.match(/([a-zA-Z_][a-zA-Z0-9_\.]*)\.([a-zA-Z0-9_]*)$/);
         var match = chunk.match(/[a-zA-Z0-9_]+$/);
         var prefix = dotMatch ? dotMatch[2] : (match ? match[0] : "");
 
         if (!dotMatch && (!prefix || prefix.length < 1)) return;
         var prefixLower = prefix.toLowerCase();
 
-        // O(1) seen set for fast duplicate filtering
         var seen = {};
-        for (var s = 0; s < suggestionModel.count; s++) {
-            seen[suggestionModel.get(s).label] = true;
+        var toAppend = [];
+
+        if (dotMatch && prefix === "") {
+            // Right after dot with empty prefix: clear previous stale suggestions so dot completions repopulate cleanly
+            suggestionModel.clear();
+        } else {
+            for (var s = 0; s < suggestionModel.count; s++) {
+                seen[suggestionModel.get(s).label] = true;
+            }
         }
 
-        var toAppend = [];
-        for (var i = 0; i < suggestions.length && (suggestionModel.count + toAppend.length) < 20; i++) {
+        for (var i = 0; i < suggestions.length && (suggestionModel.count + toAppend.length) < 30; i++) {
             var item = suggestions[i];
             var label = item.label || item;
             var ins = item.insertText || label;
@@ -6034,22 +6638,48 @@ Item {
             // In dot-access mode with empty prefix (right after '.'), accept all members!
             if (!seen[label] && (prefixLower === "" || label.toLowerCase().startsWith(prefixLower)) && label !== prefix) {
                 seen[label] = true;
-                toAppend.push({ label: label, insertText: ins, kind: item.type || item.kind || "property" });
+                toAppend.push({
+                    label: label,
+                    insertText: ins,
+                    kind: item.type || item.kind || "property",
+                    autoImport: item.autoImport || ""
+                });
             }
-        }
-
-        if (dotMatch && prefix === "") {
-            suggestionModel.clear();
         }
 
         for (var a = 0; a < toAppend.length; a++) {
             suggestionModel.append(toAppend[a]);
         }
-        autocompletePopup.selectedSuggestionIndex = 0;
+        if (suggestionModel.count > 0) {
+            autocompletePopup.selectedSuggestionIndex = 0;
+        }
     }
 
     function applySuggestion(word, kind) {
         if (!word) return;
+
+        // VS Code style auto-import on Tab / Enter completion
+        var selIdx = autocompletePopup.selectedSuggestionIndex;
+        var selItem = (selIdx >= 0 && selIdx < suggestionModel.count) ? suggestionModel.get(selIdx) : null;
+        var autoImport = selItem ? (selItem.autoImport || "") : "";
+        if (autoImport && (root.currentLanguageId === "csharp" || (root.activeFileName && root.activeFileName.endsWith(".cs")))) {
+            var usingStmt = "using " + autoImport + ";";
+            if (codeTextArea.text.indexOf(usingStmt) === -1) {
+                var textBefore = codeTextArea.text;
+                var lastUsingIdx = textBefore.lastIndexOf("using ");
+                if (lastUsingIdx !== -1) {
+                    var endOfUsingLine = textBefore.indexOf("\n", lastUsingIdx);
+                    if (endOfUsingLine !== -1) {
+                        codeTextArea.insert(endOfUsingLine + 1, usingStmt + "\n");
+                    } else {
+                        codeTextArea.insert(0, usingStmt + "\n");
+                    }
+                } else {
+                    codeTextArea.insert(0, usingStmt + "\n\n");
+                }
+            }
+        }
+
         var pos = codeTextArea.cursorPosition;
         var text = codeTextArea.text;
         var prefixStart = pos;
@@ -6125,7 +6755,7 @@ Item {
         for (var i = 0; i < arr.length; i++) {
             var c = arr[i];
             var cPos = (typeof c === "object") ? c.cursor : c;
-            if (Math.abs(cPos - charPos) <= 1) {
+            if (cPos === charPos) {
                 existingIdx = i;
                 break;
             }
@@ -6266,7 +6896,7 @@ Item {
                     if (root.activeTabIndex >= 0 && root.activeTabIndex < tabModel.count) {
                         tabModel.setProperty(root.activeTabIndex, "isDirty", true);
                     }
-                    root.isCurrentFileDirty = true;
+                    root.dirtyVersion++;
                     if (typeof mainWindow !== "undefined" && mainWindow.showNotification) {
                         mainWindow.showNotification(res.message || "Renamed successfully.", "success", "Rename Symbol");
                     }
@@ -6310,15 +6940,50 @@ Item {
         }
         onCommandSelected: function(cmdId) {
             if (cmdId === "workbench.action.terminal.toggleTerminal") {
-                if (typeof terminalPanel !== "undefined" && terminalPanel) {
-                    terminalPanel.isPanelOpen = !terminalPanel.isPanelOpen;
+                if (typeof mainWindow !== "undefined" && mainWindow) {
+                    mainWindow.terminalVisible = !mainWindow.terminalVisible;
                 }
             } else if (cmdId === "workbench.action.files.save") {
                 root.saveCurrentFile();
+            } else if (cmdId === "workbench.action.files.saveAs") {
+                root.saveAsRequested();
+            } else if (cmdId === "workbench.action.files.newFile") {
+                root.createNewFile();
+            } else if (cmdId === "workbench.action.files.openFile") {
+                root.openFileRequested();
             } else if (cmdId === "workbench.action.files.openFolder") {
-                if (typeof openFolderDialog !== "undefined" && openFolderDialog) {
-                    openFolderDialog.open();
+                root.openFolderRequested();
+            } else if (cmdId === "editor.action.formatDocument") {
+                root.formatDocument();
+            } else if (cmdId === "workbench.action.toggleZenMode") {
+                if (typeof mainWindow !== "undefined" && mainWindow && mainWindow.toggleMaximizeEditor) {
+                    mainWindow.toggleMaximizeEditor();
                 }
+            } else if (cmdId === "workbench.action.splitEditor") {
+                root.toggleSplitEditor();
+            } else if (cmdId === "workbench.action.openWhiteboard") {
+                root.openWhiteboardTab();
+            } else if (cmdId === "workbench.action.openWebPreview") {
+                root.openWebPreviewTab();
+            } else if (cmdId === "workbench.action.openSettings") {
+                root.openSettingsTab();
+            } else if (cmdId === "workbench.action.openExtensions") {
+                if (typeof mainWindow !== "undefined" && mainWindow) {
+                    mainWindow.explorerVisible = true;
+                    mainWindow.currentSidebarView = "extensions";
+                }
+            } else if (cmdId === "workbench.action.toggleMusic") {
+                if (typeof mainWindow !== "undefined" && mainWindow) {
+                    mainWindow.musicVisible = !mainWindow.musicVisible;
+                }
+            } else if (cmdId === "terminal.runFile") {
+                root.requestRunFile();
+            } else if (cmdId === "terminal.clear") {
+                if (typeof terminalBackend !== "undefined" && terminalBackend && terminalBackend.clear) {
+                    terminalBackend.clear();
+                }
+            } else if (typeof extensionManager !== "undefined" && extensionManager && extensionManager.execute_command) {
+                extensionManager.execute_command(cmdId);
             }
         }
     }
@@ -6341,12 +7006,10 @@ Item {
             var tLine = Math.max(1, Math.min(targetLine, totalLines));
             var zeroBasedLine = tLine - 1;
 
-            var bufferThreshold = 60;
-            if (zeroBasedLine < pane.windowStartLine + bufferThreshold || zeroBasedLine > pane.windowEndLine - bufferThreshold) {
-                var halfWindow = 200;
-                var newStart = Math.max(0, zeroBasedLine - halfWindow);
-                var newEnd = Math.min(totalLines - 1, newStart + 400);
-                newStart = Math.max(0, newEnd - 400);
+            var buffer = 30;
+            if (zeroBasedLine < pane.windowStartLine || zeroBasedLine > pane.windowEndLine) {
+                var newStart = Math.max(0, zeroBasedLine - buffer);
+                var newEnd = Math.min(totalLines - 1, zeroBasedLine + buffer);
 
                 var sliceObj = backend.get_backing_slice(pane.tabKey, newStart, newEnd);
                 if (sliceObj && sliceObj.text !== undefined) {
@@ -6495,8 +7158,13 @@ Item {
                 });
             }
         }
+        if (tabsData.length === 0 && tabModel.count === 0) {
+            // Guard: don't overwrite saved project session with empty array
+            return;
+        }
+        var currentWs = root.currentWorkspacePath || (typeof backend !== "undefined" && backend && backend.folder_path ? backend.folder_path : "");
         var sessionObj = {
-            projectPath: root.currentWorkspacePath,
+            projectPath: currentWs,
             activeTabIndex: root.activeTabIndex,
             isSplitEditor: root.isSplitEditor,
             splitRatio: root.splitRatio,
@@ -6507,15 +7175,21 @@ Item {
         if (settingsBackend.save_session_state) {
             settingsBackend.save_session_state(sJson);
         }
-        if (root.currentWorkspacePath && settingsBackend.save_project_session) {
-            settingsBackend.save_project_session(root.currentWorkspacePath, sJson);
+        if (currentWs && settingsBackend.save_project_session) {
+            settingsBackend.save_project_session(currentWs, sJson);
         }
     }
 
     function restoreWorkspaceSession(forProjectPath) {
         if (typeof settingsBackend === "undefined" || !settingsBackend) return;
         var stateJson = "";
-        var reqPath = forProjectPath || root.currentWorkspacePath;
+        var reqPath = forProjectPath || root.currentWorkspacePath || (typeof backend !== "undefined" && backend && backend.folder_path ? backend.folder_path : "");
+        if (!reqPath && settingsBackend.get_recent_projects) {
+            var recents = settingsBackend.get_recent_projects();
+            if (recents && recents.length > 0 && recents[0].path) {
+                reqPath = recents[0].path;
+            }
+        }
         if (reqPath && settingsBackend.get_project_session) {
             stateJson = settingsBackend.get_project_session(reqPath);
         }
@@ -6527,9 +7201,12 @@ Item {
         if (!stateJson || stateJson === "{}") return;
         try {
             var session = JSON.parse(stateJson);
-            if (session && session.tabs && Array.isArray(session.tabs)) {
+            if (session && session.tabs && Array.isArray(session.tabs) && session.tabs.length > 0) {
                 if (reqPath) {
                     root.currentWorkspacePath = reqPath;
+                    if (typeof backend !== "undefined" && backend && backend.open_Workspace && (!backend.folder_path || backend.folder_path !== reqPath)) {
+                        backend.open_Workspace(reqPath);
+                    }
                 }
                 for (var i = 0; i < session.tabs.length; i++) {
                     var tabInfo = session.tabs[i];

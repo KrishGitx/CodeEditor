@@ -45,11 +45,115 @@ Item {
             isCommand: true
         },
         {
+            id: "workbench.action.files.saveAs",
+            name: "File: Save As...",
+            relPath: "Save active file under a new path",
+            icon: "save",
+            iconColor: "#facc15",
+            isCommand: true
+        },
+        {
+            id: "workbench.action.files.newFile",
+            name: "File: New File",
+            relPath: "Create an empty untitled editor buffer",
+            icon: "plus",
+            iconColor: "#38bdf8",
+            isCommand: true
+        },
+        {
+            id: "workbench.action.files.openFile",
+            name: "File: Open File...",
+            relPath: "Open an existing file from disk",
+            icon: "file",
+            iconColor: "#38bdf8",
+            isCommand: true
+        },
+        {
             id: "workbench.action.files.openFolder",
             name: "File: Open Folder...",
             relPath: "Open folder in DGX Studio",
             icon: "folder",
             iconColor: "#ea580c",
+            isCommand: true
+        },
+        {
+            id: "editor.action.formatDocument",
+            name: "Source: Format Document",
+            relPath: "Format code using registered language formatter",
+            icon: "code",
+            iconColor: "#38bdf8",
+            isCommand: true
+        },
+        {
+            id: "workbench.action.toggleZenMode",
+            name: "View: Toggle Zen Mode",
+            relPath: "Maximize editor area and hide sidebars",
+            icon: "zen",
+            iconColor: "#a855f7",
+            isCommand: true
+        },
+        {
+            id: "workbench.action.splitEditor",
+            name: "View: Split Editor Right",
+            relPath: "Split active workspace into side-by-side editors",
+            icon: "split",
+            iconColor: "#38bdf8",
+            isCommand: true
+        },
+        {
+            id: "workbench.action.openWhiteboard",
+            name: "View: Open Whiteboard",
+            relPath: "Open infinite visual sketching canvas tab",
+            icon: "brush",
+            iconColor: "#f43f5e",
+            isCommand: true
+        },
+        {
+            id: "workbench.action.openWebPreview",
+            name: "View: Open Web Preview",
+            relPath: "Open built-in browser live preview tab",
+            icon: "globe",
+            iconColor: "#06b6d4",
+            isCommand: true
+        },
+        {
+            id: "workbench.action.openSettings",
+            name: "Preferences: Open Settings",
+            relPath: "Configure Studio themes, fonts, and behaviors",
+            icon: "settings",
+            iconColor: "#94a3b8",
+            isCommand: true
+        },
+        {
+            id: "workbench.action.openExtensions",
+            name: "Extensions: Manage Extensions",
+            relPath: "Browse and configure installed Studio extensions",
+            icon: "puzzle",
+            iconColor: "#a855f7",
+            isCommand: true
+        },
+        {
+            id: "workbench.action.toggleMusic",
+            name: "Music: Toggle Player",
+            relPath: "Show or hide ambient music studio",
+            icon: "vinyl",
+            iconColor: "#ec4899",
+            isCommand: true
+        },
+        {
+            id: "terminal.runFile",
+            name: "Terminal: Run Active File",
+            relPath: "Execute current file in integrated terminal",
+            icon: "play",
+            iconColor: "#22c55e",
+            isCommand: true
+        },
+        {
+            id: "terminal.clear",
+            name: "Terminal: Clear Terminal",
+            relPath: "Clear integrated terminal output buffer",
+            icon: "trash",
+            iconColor: "#ef4444",
             isCommand: true
         }
     ]
@@ -147,9 +251,9 @@ Item {
 
     function openCommands() {
         mode = "commands";
-        searchInput.text = ">";
+        searchInput.text = ":";
         selectedIndex = 0;
-        updateFileList(">");
+        updateFileList(":");
         isOpen = true;
         searchInput.forceActiveFocus();
     }
@@ -168,53 +272,83 @@ Item {
         root.closeRequested();
     }
 
-    function updateFileList(query) {
-        var trimmed = query ? query.trim() : "";
-        var results = [];
-
-        if (trimmed.startsWith(">")) {
-            mode = "commands";
-            var cmdQuery = trimmed.substring(1).trim().toLowerCase();
-            for (var i = 0; i < builtInCommands.length; i++) {
-                var cmd = builtInCommands[i];
-                if (!cmdQuery || cmd.name.toLowerCase().indexOf(cmdQuery) !== -1 || cmd.relPath.toLowerCase().indexOf(cmdQuery) !== -1) {
-                    results.push(cmd);
+    function getAllCommandsList() {
+        var list = [];
+        for (var i = 0; i < builtInCommands.length; i++) {
+            list.push(builtInCommands[i]);
+        }
+        if (typeof extensionManager !== "undefined" && extensionManager && extensionManager.get_contributed_commands) {
+            var extCmds = extensionManager.get_contributed_commands();
+            if (extCmds && Array.isArray(extCmds)) {
+                for (var j = 0; j < extCmds.length; j++) {
+                    var ec = extCmds[j];
+                    list.push({
+                        id: ec.command || "",
+                        name: (ec.category ? (ec.category + ": ") : "") + (ec.title || ec.command),
+                        relPath: ec.command || "Extension Command",
+                        icon: "puzzle",
+                        iconColor: "#a855f7",
+                        isCommand: true
+                    });
                 }
             }
-            filesList = results;
+        }
+        return list;
+    }
+
+    function updateFileList(query) {
+        var trimmed = query ? query.trim() : "";
+        var isCmdMode = (mode === "commands") || trimmed.startsWith(":") || trimmed.startsWith(">");
+
+        if (isCmdMode) {
+            mode = "commands";
+            var cleanCmdQuery = trimmed.replace(/^[:>]/, "").trim().toLowerCase();
+            var allCmds = getAllCommandsList();
+            var cmdResults = [];
+            for (var c = 0; c < allCmds.length; c++) {
+                var candidate = allCmds[c];
+                if (!cleanCmdQuery || candidate.name.toLowerCase().indexOf(cleanCmdQuery) !== -1 || candidate.relPath.toLowerCase().indexOf(cleanCmdQuery) !== -1) {
+                    cmdResults.push(candidate);
+                }
+            }
+            filesList = cmdResults;
             selectedIndex = 0;
             return;
         }
 
-        // Match commands if query includes keywords like "reload", "extension", "custom", "terminal", "window", etc.
+        // In normal Ctrl+P mode: divide into commands and files
         var lowerQuery = trimmed.toLowerCase();
+        var allCommands = getAllCommandsList();
         var matchingCmds = [];
-        if (lowerQuery.length >= 2) {
-            for (var c = 0; c < builtInCommands.length; c++) {
-                var bCmd = builtInCommands[c];
-                if (bCmd.name.toLowerCase().indexOf(lowerQuery) !== -1 || bCmd.relPath.toLowerCase().indexOf(lowerQuery) !== -1) {
-                    matchingCmds.push(bCmd);
-                }
+
+        for (var k = 0; k < allCommands.length; k++) {
+            var itemCmd = allCommands[k];
+            if (lowerQuery.length === 0) {
+                // Top suggested quick commands on empty query
+                if (matchingCmds.length < 5) matchingCmds.push(itemCmd);
+            } else if (itemCmd.name.toLowerCase().indexOf(lowerQuery) !== -1 || itemCmd.relPath.toLowerCase().indexOf(lowerQuery) !== -1) {
+                matchingCmds.push(itemCmd);
             }
         }
 
         var workspaceFiles = [];
         if (typeof backend !== "undefined" && backend && backend.get_workspace_files) {
-            workspaceFiles = backend.get_workspace_files(trimmed) || [];
+            var rawFiles = backend.get_workspace_files(trimmed) || [];
+            for (var f = 0; f < rawFiles.length; f++) {
+                var fileObj = rawFiles[f];
+                fileObj.isCommand = false;
+                workspaceFiles.push(fileObj);
+            }
         }
 
-        if (matchingCmds.length > 0) {
-            filesList = matchingCmds.concat(workspaceFiles);
-        } else {
-            filesList = workspaceFiles;
-        }
+        filesList = matchingCmds.concat(workspaceFiles);
         selectedIndex = 0;
     }
 
     function handleAccept() {
         var query = searchInput.text.trim();
-        if (query.startsWith(":") || mode === "goto") {
-            var rawNum = query.startsWith(":") ? query.substring(1) : query;
+        if (mode === "goto") {
+            var rawNum = query.replace(/^[:>]/, "").trim();
             var parts = rawNum.split(":");
             var lineNum = parseInt(parts[0], 10);
             if (!isNaN(lineNum) && lineNum > 0) {
@@ -243,8 +377,8 @@ Item {
     // Modal Card
     Rectangle {
         id: paletteBox
-        width: Math.min(parent.width - 48, 520)
-        height: Math.min(parent.height - 80, (mode === "goto" || filesList.length === 0) ? 56 : Math.min(340, 56 + filesList.length * 30 + 10))
+        width: Math.min(parent.width - 48, 540)
+        height: Math.min(parent.height - 80, (mode === "goto" || filesList.length === 0) ? 56 : Math.min(380, 56 + filesList.length * 32 + 24))
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
         anchors.topMargin: 36
@@ -301,7 +435,7 @@ Item {
                         clip: true
 
                         Text {
-                            text: root.mode === "goto" ? "Type line number to navigate..." : (root.mode === "commands" ? "Type command name to execute..." : "Search files by name (type > for commands, : for line)...")
+                            text: root.mode === "goto" ? "Type line number to navigate..." : (root.mode === "commands" ? "Type command name to execute..." : "Search files or type : to list all commands...")
                             color: (typeof theme !== "undefined" && theme && theme.textMuted) ? theme.textMuted : "#52525b"
                             font.pixelSize: 11
                             font.family: (typeof theme !== "undefined" && theme && theme.fontFamilyUi) ? theme.fontFamilyUi : "sans-serif"
@@ -310,17 +444,19 @@ Item {
                         }
 
                         onTextChanged: {
-                            if (text.startsWith(":")) {
-                                root.mode = "goto";
-                                var rawNum = text.substring(1).trim();
-                                var parts = rawNum.split(":");
-                                var lNum = parseInt(parts[0], 10);
-                                if (!isNaN(lNum) && lNum > 0) {
-                                    root.previewRequested("", lNum);
+                            if (text.startsWith(":") || text.startsWith(">")) {
+                                var rem = text.substring(1).trim();
+                                if (/^\d+$/.test(rem)) {
+                                    root.mode = "goto";
+                                    var lNum = parseInt(rem, 10);
+                                    if (!isNaN(lNum) && lNum > 0) {
+                                        root.previewRequested("", lNum);
+                                    }
+                                    root.filesList = [];
+                                } else {
+                                    root.mode = "commands";
+                                    root.updateFileList(text);
                                 }
-                            } else if (text.startsWith(">")) {
-                                root.mode = "commands";
-                                root.updateFileList(text);
                             } else {
                                 root.mode = "files";
                                 root.updateFileList(text);
@@ -352,7 +488,7 @@ Item {
                 }
             }
 
-            // Results List
+            // Results List with Dividers for Commands and Files
             ListView {
                 id: fileListView
                 Layout.fillWidth: true
@@ -362,52 +498,92 @@ Item {
                 model: root.filesList
                 spacing: 1
 
-                delegate: Rectangle {
+                delegate: Column {
+                    id: delegateCol
                     width: fileListView.width
-                    height: 28
-                    radius: 3
-                    color: index === root.selectedIndex ? ((typeof theme !== "undefined" && theme && theme.selectionBackground) ? theme.selectionBackground : "#094771") : (itemMouseArea.containsMouse ? ((typeof theme !== "undefined" && theme && theme.bgSurfaceHover) ? theme.bgSurfaceHover : "#24242a") : "transparent")
+                    spacing: 0
 
+                    readonly property bool isCommandItem: !!(modelData && modelData.isCommand)
+                    readonly property bool isFirstCommand: isCommandItem && (index === 0 || !(root.filesList[index - 1] && root.filesList[index - 1].isCommand))
+                    readonly property bool isFirstFile: !isCommandItem && (index === 0 || !!(root.filesList[index - 1] && root.filesList[index - 1].isCommand))
                     readonly property var iconInfo: root.getFileIconInfo(modelData.name)
 
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 8
-                        anchors.rightMargin: 8
-                        spacing: 8
+                    // Section Divider Header (COMMANDS or FILES)
+                    Rectangle {
+                        width: parent.width
+                        height: 22
+                        color: "transparent"
+                        visible: delegateCol.isFirstCommand || delegateCol.isFirstFile
 
-                        VectorIcon {
-                            name: (modelData && modelData.isCommand) ? modelData.icon : iconInfo.icon
-                            size: 14
-                            color: (modelData && modelData.isCommand) ? modelData.iconColor : iconInfo.color
-                        }
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 8
+                            anchors.rightMargin: 8
+                            spacing: 8
 
-                        Text {
-                            text: modelData.name
-                            color: index === root.selectedIndex ? "#ffffff" : ((typeof theme !== "undefined" && theme && theme.textPrimary) ? theme.textPrimary : "#e4e4e7")
-                            font.pixelSize: 11
-                            font.bold: index === root.selectedIndex
-                            font.family: (typeof theme !== "undefined" && theme && theme.fontFamilyUi) ? theme.fontFamilyUi : "sans-serif"
-                        }
+                            Text {
+                                text: delegateCol.isFirstCommand ? "COMMANDS" : "FILES"
+                                color: (typeof theme !== "undefined" && theme && theme.textMuted) ? theme.textMuted : "#71717a"
+                                font.pixelSize: 10
+                                font.bold: true
+                                font.letterSpacing: 0.8
+                                font.family: (typeof theme !== "undefined" && theme && theme.fontFamilyUi) ? theme.fontFamilyUi : "sans-serif"
+                            }
 
-                        Text {
-                            Layout.fillWidth: true
-                            text: modelData.relPath
-                            color: index === root.selectedIndex ? "#cbd5e1" : ((typeof theme !== "undefined" && theme && theme.textMuted) ? theme.textMuted : "#71717a")
-                            font.pixelSize: 10
-                            font.family: (typeof theme !== "undefined" && theme && theme.fontFamilyUi) ? theme.fontFamilyUi : "sans-serif"
-                            elide: Text.ElideMiddle
+                            Rectangle {
+                                Layout.fillWidth: true
+                                height: 1
+                                color: (typeof theme !== "undefined" && theme && theme.borderSubtle) ? theme.borderSubtle : "#2b2b30"
+                            }
                         }
                     }
 
-                    MouseArea {
-                        id: itemMouseArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            root.selectedIndex = index;
-                            root.handleAccept();
+                    // Item Row
+                    Rectangle {
+                        width: parent.width
+                        height: 28
+                        radius: 3
+                        color: index === root.selectedIndex ? ((typeof theme !== "undefined" && theme && theme.selectionBackground) ? theme.selectionBackground : "#094771") : (itemMouseArea.containsMouse ? ((typeof theme !== "undefined" && theme && theme.bgSurfaceHover) ? theme.bgSurfaceHover : "#24242a") : "transparent")
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 8
+                            anchors.rightMargin: 8
+                            spacing: 8
+
+                            VectorIcon {
+                                name: delegateCol.isCommandItem ? (modelData.icon || "terminal") : delegateCol.iconInfo.icon
+                                size: 14
+                                color: delegateCol.isCommandItem ? (modelData.iconColor || "#38bdf8") : delegateCol.iconInfo.color
+                            }
+
+                            Text {
+                                text: modelData.name || ""
+                                color: index === root.selectedIndex ? "#ffffff" : ((typeof theme !== "undefined" && theme && theme.textPrimary) ? theme.textPrimary : "#e4e4e7")
+                                font.pixelSize: 11
+                                font.bold: index === root.selectedIndex
+                                font.family: (typeof theme !== "undefined" && theme && theme.fontFamilyUi) ? theme.fontFamilyUi : "sans-serif"
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: modelData.relPath || ""
+                                color: index === root.selectedIndex ? "#cbd5e1" : ((typeof theme !== "undefined" && theme && theme.textMuted) ? theme.textMuted : "#71717a")
+                                font.pixelSize: 10
+                                font.family: (typeof theme !== "undefined" && theme && theme.fontFamilyUi) ? theme.fontFamilyUi : "sans-serif"
+                                elide: Text.ElideMiddle
+                            }
+                        }
+
+                        MouseArea {
+                            id: itemMouseArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                root.selectedIndex = index;
+                                root.handleAccept();
+                            }
                         }
                     }
                 }
@@ -415,3 +591,4 @@ Item {
         }
     }
 }
+

@@ -124,7 +124,7 @@ Window {
         ignoreUnknownSignals: true
 
         function onCompletionsReceived(suggestions) {
-            editorArea.showCompletions(suggestions);
+            // Handled directly inside EditorArea.qml's own Connections to prevent double-processing
         }
 
         function onFileOpened(path, content) {
@@ -313,13 +313,25 @@ Window {
     }
     Shortcut {
         sequence: (theme && theme.shortcutSettings) ? theme.shortcutSettings : "Ctrl+,"
-        onActivated: settingsOverlay.visible = true
+        onActivated: {
+            settingsOverlay.pendingCategoryIndex = 0;
+            if (settingsDialogLoader.item) settingsDialogLoader.item.activeCategoryIndex = 0;
+            settingsOverlay.visible = true;
+        }
+    }
+    Shortcut {
+        sequence: "Ctrl+K Ctrl+S"
+        onActivated: {
+            settingsOverlay.pendingCategoryIndex = 3;
+            if (settingsDialogLoader.item) settingsDialogLoader.item.activeCategoryIndex = 3;
+            settingsOverlay.visible = true;
+        }
     }
     Shortcut {
         sequence: "Ctrl+Shift+X"
         onActivated: {
-            if (extensionsOverlay.visible) {
-                extensionsOverlay.visible = false;
+            if (mainWindow.explorerVisible && mainWindow.currentSidebarView === "extensions") {
+                mainWindow.explorerVisible = false;
             } else {
                 mainWindow.showExtensions();
             }
@@ -378,16 +390,36 @@ Window {
     }
 
     // =========================================================================
-    // MAIN LAYOUT
+    // MAIN LAYOUT (ENCLOSED IN ROUNDED ROOT FRAME FOR WINDOWED MODE)
     // =========================================================================
-    ColumnLayout {
+    Rectangle {
+        id: rootWindowFrame
         anchors.fill: parent
-        spacing: 0
+        color: "transparent"
+        radius: 0
+        clip: false
+
+        // Subtle frosted glass micro-noise filter texture (active in glass theme)
+        Image {
+            id: glassNoiseOverlay
+            anchors.fill: parent
+            source: "noise.png"
+            fillMode: Image.Tile
+            opacity: 0.05
+            visible: (typeof theme !== "undefined" && theme && theme.currentTheme === "glass")
+            z: 100
+            enabled: false
+        }
+
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 0
 
         // 1. Top Header
         AppHeader {
             id: appHeader
             Layout.fillWidth: true
+            theme: theme
             isMaximized: (mainWindow.visibility === Window.Maximized || mainWindow.visibility === Window.FullScreen || mainWindow.windowState === Qt.WindowMaximized) && (typeof Screen !== "undefined" && Screen.desktopAvailableWidth ? mainWindow.width >= Screen.desktopAvailableWidth - 30 : true)
             activeProjectName: explorerPanel.workspaceName
             activeFileName: editorArea.activeFileName
@@ -471,6 +503,31 @@ Window {
                     onAiRequested: mainWindow.aiVisible = !mainWindow.aiVisible
                     onTerminalRequested: mainWindow.terminalVisible = !mainWindow.terminalVisible
                     onSettingsRequested: settingsOverlay.visible = true
+                    onGeneralSettingsRequested: {
+                        settingsOverlay.pendingCategoryIndex = 0;
+                        if (settingsDialogLoader.item) settingsDialogLoader.item.activeCategoryIndex = 0;
+                        settingsOverlay.visible = true;
+                    }
+                    onShortcutsRequested: {
+                        settingsOverlay.pendingCategoryIndex = 3;
+                        if (settingsDialogLoader.item) settingsDialogLoader.item.activeCategoryIndex = 3;
+                        settingsOverlay.visible = true;
+                    }
+                    onSnippetsRequested: {
+                        if (typeof editorArea !== "undefined" && editorArea && editorArea.openCommandPalette) {
+                            editorArea.openCommandPalette();
+                        }
+                    }
+                    onCommandPaletteRequested: {
+                        if (typeof editorArea !== "undefined" && editorArea && editorArea.openCommandPalette) {
+                            editorArea.openCommandPalette();
+                        }
+                    }
+                    onThemesRequested: {
+                        settingsOverlay.pendingCategoryIndex = 1;
+                        if (settingsDialogLoader.item) settingsDialogLoader.item.activeCategoryIndex = 1;
+                        settingsOverlay.visible = true;
+                    }
                 }
 
                 // Left Sidebar: Multi-View Container (File Explorer / Extensions)
@@ -552,6 +609,7 @@ Window {
                             }
                         }
                         onRequestRunFile: mainWindow.runActiveFile()
+                        onSaveAsRequested: saveAsDialog.open()
 
                         onAskAi: function(code, startPos, endPos, langId) {
                             if (!mainWindow.rightPanelVisible) {
@@ -576,7 +634,6 @@ Window {
                         onActiveFileChanged: function(path, name, lang, dirty) {
                             appHeader.activeFileName = name;
                             appHeader.activeFilePath = path;
-                            appHeader.isDirty = dirty;
                             statusBar.currentLanguage = lang;
                             if (typeof explorerPanel !== "undefined" && explorerPanel && explorerPanel.selectAndRevealFile && path) {
                                 explorerPanel.selectAndRevealFile(path);
@@ -716,6 +773,38 @@ Window {
             onProfilerRequested: profilerDialog.visible = !profilerDialog.visible
         }
     }
+    }
+
+    // Standing-out glass window border (rounded top corners, square unrounded bottom corners)
+    Item {
+        id: rootWindowBorderOverlay
+        anchors.fill: parent
+        clip: true
+        z: 9999
+        enabled: false
+        visible: (typeof theme !== "undefined" && theme && theme.currentTheme === "glass") && !(mainWindow.visibility === Window.Maximized || mainWindow.visibility === Window.FullScreen || (typeof appHeader !== "undefined" && appHeader.isMaximized))
+
+        // Top and side border with rounded top-left and top-right corners
+        Rectangle {
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: parent.height + 12
+            color: "transparent"
+            radius: 10
+            border.width: 1
+            border.color: "#55ffffff"
+        }
+
+        // Bottom border (crisp square horizontal edge against taskbar)
+        Rectangle {
+            anchors.bottom: parent.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: 1
+            color: "#55ffffff"
+        }
+    }
 
     // =========================================================================
     // SMART INSTALL MODAL OVERLAY
@@ -744,15 +833,15 @@ Window {
         visible: false
         z: 210
         opacity: visible ? 1.0 : 0.0
+        property int pendingCategoryIndex: 0
 
         Behavior on opacity {
             NumberAnimation { duration: 150; easing.type: Easing.OutQuad }
         }
 
         onVisibleChanged: {
-            if (visible) {
-                settingsDialog.x = Math.round((settingsOverlay.width - settingsDialog.width) / 2);
-                settingsDialog.y = Math.round((settingsOverlay.height - settingsDialog.height) / 2);
+            if (visible && settingsDialogLoader.item) {
+                settingsDialogLoader.item.activeCategoryIndex = settingsOverlay.pendingCategoryIndex;
             }
         }
 
@@ -764,39 +853,46 @@ Window {
 
         // Ambient dialog drop shadow
         Rectangle {
-            x: settingsDialog.x - 6
-            y: settingsDialog.y - 6
-            width: settingsDialog.width + 12
-            height: settingsDialog.height + 12
-            radius: settingsDialog.radius + 6
+            x: settingsDialogLoader.x - 6
+            y: settingsDialogLoader.y - 6
+            width: settingsDialogLoader.width + 12
+            height: settingsDialogLoader.height + 12
+            radius: 8
             color: "transparent"
             border.color: "#00000066"
             border.width: 6
             visible: settingsOverlay.visible
         }
 
-        SettingsDialog {
-            id: settingsDialog
-            objectName: "settingsDialog"
+        Loader {
+            id: settingsDialogLoader
+            active: settingsOverlay.visible
             x: Math.round((parent.width - width) / 2)
             y: Math.round((parent.height - height) / 2)
-            scale: settingsOverlay.visible ? 1.0 : 0.98
+            onLoaded: {
+                if (item) item.activeCategoryIndex = settingsOverlay.pendingCategoryIndex;
+            }
+            sourceComponent: SettingsDialog {
+                id: settingsDialog
+                objectName: "settingsDialog"
+                scale: settingsOverlay.visible ? 1.0 : 0.98
 
-            Behavior on scale {
-                NumberAnimation { duration: 150; easing.type: Easing.OutQuad }
-            }
+                Behavior on scale {
+                    NumberAnimation { duration: 150; easing.type: Easing.OutQuad }
+                }
 
-            onCloseRequested: settingsOverlay.visible = false
-            onOpenAsTabRequested: {
-                settingsOverlay.visible = false;
-                editorArea.openSettingsTab();
-            }
-            onExtensionsRequested: {
-                settingsOverlay.visible = false;
-                mainWindow.showExtensions();
-            }
-            onThemeSelected: function(tName) {
-                theme.setTheme(tName);
+                onCloseRequested: settingsOverlay.visible = false
+                onOpenAsTabRequested: {
+                    settingsOverlay.visible = false;
+                    editorArea.openSettingsTab();
+                }
+                onExtensionsRequested: {
+                    settingsOverlay.visible = false;
+                    mainWindow.showExtensions();
+                }
+                onThemeSelected: function(tName) {
+                    theme.setTheme(tName);
+                }
             }
         }
     }
@@ -817,10 +913,8 @@ Window {
         }
 
         onVisibleChanged: {
-            if (visible) {
-                extensionsDialog.x = Math.round((extensionsOverlay.width - extensionsDialog.width) / 2);
-                extensionsDialog.y = Math.round((extensionsOverlay.height - extensionsDialog.height) / 2);
-                extensionsDialog.refreshExtensions();
+            if (visible && extensionsDialogLoader.item) {
+                extensionsDialogLoader.item.refreshExtensions();
             }
         }
 
@@ -832,28 +926,35 @@ Window {
 
         // Ambient dialog drop shadow
         Rectangle {
-            x: extensionsDialog.x - 6
-            y: extensionsDialog.y - 6
-            width: extensionsDialog.width + 12
-            height: extensionsDialog.height + 12
-            radius: extensionsDialog.radius + 6
+            x: extensionsDialogLoader.x - 6
+            y: extensionsDialogLoader.y - 6
+            width: extensionsDialogLoader.width + 12
+            height: extensionsDialogLoader.height + 12
+            radius: 8
             color: "transparent"
             border.color: "#00000066"
             border.width: 6
             visible: extensionsOverlay.visible
         }
 
-        ExtensionsDialog {
-            id: extensionsDialog
+        Loader {
+            id: extensionsDialogLoader
+            active: extensionsOverlay.visible
             x: Math.round((parent.width - width) / 2)
             y: Math.round((parent.height - height) / 2)
-            scale: extensionsOverlay.visible ? 1.0 : 0.98
-
-            Behavior on scale {
-                NumberAnimation { duration: 150; easing.type: Easing.OutQuad }
+            onLoaded: {
+                if (item && item.refreshExtensions) item.refreshExtensions();
             }
+            sourceComponent: ExtensionsDialog {
+                id: extensionsDialog
+                scale: extensionsOverlay.visible ? 1.0 : 0.98
 
-            onCloseRequested: extensionsOverlay.visible = false
+                Behavior on scale {
+                    NumberAnimation { duration: 150; easing.type: Easing.OutQuad }
+                }
+
+                onCloseRequested: extensionsOverlay.visible = false
+            }
         }
     }
 
@@ -918,9 +1019,15 @@ Window {
         if (typeof backend !== "undefined" && backend && backend.open_Workspace) {
             backend.open_Workspace(cleanPath);
         }
-        // 4. Restore files that were open in this project
+        // 4. Save to recent projects
+        if (typeof settingsBackend !== "undefined" && settingsBackend && settingsBackend.add_recent_project) {
+            settingsBackend.add_recent_project(cleanPath);
+        }
+        // 5. Restore files that were open in this project
         if (typeof editorArea !== "undefined" && editorArea && editorArea.restoreWorkspaceSession) {
-            editorArea.restoreWorkspaceSession(cleanPath);
+            Qt.callLater(function() {
+                editorArea.restoreWorkspaceSession(cleanPath);
+            });
         }
     }
 
@@ -1052,7 +1159,7 @@ Window {
     function runActiveFile() {
         if (!editorArea.activeFilePath) {
             mainWindow.showNotification("Please save the file first before running.", "warning", "Run");
-            saveAsFileDialog.open();
+            saveAsDialog.open();
             return;
         }
 
@@ -1061,13 +1168,20 @@ Window {
             editorArea.saveCurrentFile();
         }
 
-        // If this file belongs to an active extension, hot-reload it in-place
+        // If this file belongs to an active extension, hot-reload and run it in-place
         if (typeof extensionManager !== "undefined" && extensionManager && extensionManager.check_and_reload_extension_file) {
-            extensionManager.check_and_reload_extension_file(editorArea.activeFilePath);
+            var handled = extensionManager.check_and_reload_extension_file(editorArea.activeFilePath);
+            if (handled) {
+                mainWindow.terminalVisible = true;
+                terminalPanel.activeTab = "TERMINAL";
+                return;
+            }
         }
 
         var rawPath = editorArea.activeFilePath.replace(/\//g, "\\");
         var ext = editorArea.activeFileName.split(".").pop().toLowerCase();
+        var baseName = editorArea.activeFileName ? editorArea.activeFileName.replace(/\.[^/.]+$/, "") : "output";
+        var outExe = baseName + ".exe";
         var cmd = "";
         var requiredDep = "";
         var depType = "runtime";
@@ -1085,11 +1199,11 @@ Window {
         } else if (ext === "cpp" || ext === "cc" || ext === "cxx" || ext === "c++") {
             requiredDep = "g++";
             depType = "compiler";
-            cmd = 'g++ -std=c++17 "' + rawPath + '" -o output.exe; if ($?) { .\\output.exe }';
+            cmd = 'g++ -std=c++17 "' + rawPath + '" -o "' + outExe + '"; if ($?) { .\\"' + outExe + '" }';
         } else if (ext === "c") {
             requiredDep = "gcc";
             depType = "compiler";
-            cmd = 'gcc "' + rawPath + '" -o output.exe; if ($?) { .\\output.exe }';
+            cmd = 'gcc "' + rawPath + '" -o "' + outExe + '"; if ($?) { .\\"' + outExe + '" }';
         } else if (ext === "js" || ext === "mjs" || ext === "cjs") {
             requiredDep = "node";
             depType = "runtime";
@@ -1105,7 +1219,7 @@ Window {
         } else if (ext === "rs") {
             requiredDep = "rustc";
             depType = "compiler";
-            cmd = 'rustc "' + rawPath + '" -o output.exe; if ($?) { .\\output.exe }';
+            cmd = 'rustc "' + rawPath + '" -o "' + outExe + '"; if ($?) { .\\"' + outExe + '" }';
         } else if (ext === "go") {
             requiredDep = "go";
             depType = "sdk";
@@ -1214,6 +1328,15 @@ Window {
                     function() {}
                 );
                 return;
+            }
+
+            // Ensure the command directly references the located executable if path is known
+            if (execFound && cmd) {
+                if (cmd.startsWith(requiredDep + " ") || cmd === requiredDep) {
+                    cmd = '"' + execFound + '"' + cmd.substring(requiredDep.length);
+                } else if (requiredDep === "dotnet" && cmd.indexOf("dotnet ") !== -1) {
+                    cmd = cmd.replace(/\bdotnet\s+/, '"' + execFound + '" ');
+                }
             }
         }
 

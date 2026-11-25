@@ -116,7 +116,7 @@ Rectangle {
                 Rectangle {
                     width: 20
                     height: 20
-                    radius: 2
+                    radius: (theme && theme.currentTheme === "glass") ? 5 : 2
                     color: newFileMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent"
 
                     VectorIcon {
@@ -144,7 +144,7 @@ Rectangle {
                 Rectangle {
                     width: 20
                     height: 20
-                    radius: 2
+                    radius: (theme && theme.currentTheme === "glass") ? 5 : 2
                     color: newFolderMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent"
 
                     VectorIcon {
@@ -172,7 +172,7 @@ Rectangle {
                 Rectangle {
                     width: 20
                     height: 20
-                    radius: 2
+                    radius: (theme && theme.currentTheme === "glass") ? 5 : 2
                     color: refreshMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent"
 
                     VectorIcon {
@@ -732,6 +732,14 @@ Rectangle {
         modal: false
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        enter: Transition {
+            NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
+            NumberAnimation { property: "scale"; from: 0.95; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
+        }
+        exit: Transition {
+            NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 60; easing.type: Easing.InQuad }
+            NumberAnimation { property: "scale"; from: 1.0; to: 0.96; duration: 60; easing.type: Easing.InQuad }
+        }
 
         property string targetPath: ""
         property string targetName: ""
@@ -740,8 +748,8 @@ Rectangle {
         property var targetItem: null
 
         background: Rectangle {
-            color: theme ? theme.bgSurface : "#252526"
-            border.color: theme ? theme.borderNormal : "#454545"
+            color: (theme && theme.bgPopup && theme.bgPopup !== "#130F15" && theme.bgPopup !== "#000000") ? theme.bgPopup : "#221e25"
+            border.color: "#4a4a52"
             border.width: 1
             radius: 4
         }
@@ -1421,44 +1429,79 @@ Rectangle {
         root.collapseVersion++;
     }
 
-    function getTargetDirectoryForNewItem() {
-        var targetDir = root.workspacePath;
-        var targetLevel = 0;
-        var insertIdx = fileTreeModel.count;
+    function getTargetDirectoryForNewItem(customDir) {
+        var targetDir = (typeof customDir === "string" && customDir.trim() !== "") ? customDir.trim() : "";
+        if (!targetDir && root.selectedFilePath) {
+            targetDir = root.selectedFilePath;
+        }
+        if (!targetDir) {
+            targetDir = root.workspacePath || ".";
+        }
 
-        if (root.selectedFilePath) {
-            for (var i = 0; i < fileTreeModel.count; i++) {
-                var item = fileTreeModel.get(i);
-                if (item.fullPath === root.selectedFilePath) {
-                    if (item.type === "Folder") {
-                        targetDir = item.fullPath;
-                        targetLevel = item.level + 1;
-                        insertIdx = i + 1;
-                    } else {
-                        targetDir = item.parentFullPath;
-                        targetLevel = item.level;
-                        insertIdx = i + 1;
-                    }
-                    break;
+        var normTarget = targetDir.replace(/\\/g, "/");
+        var normWorkspace = (root.workspacePath || ".").replace(/\\/g, "/");
+
+        // Ensure hierarchy is uncollapsed so new item is visible immediately
+        root.expandFolderHierarchy(normTarget);
+
+        var targetLevel = 0;
+        var insertIdx = 0;
+        var found = false;
+
+        // 1. Search if normTarget matches a folder or file in fileTreeModel
+        for (var i = 0; i < fileTreeModel.count; i++) {
+            var item = fileTreeModel.get(i);
+            var itemNorm = (item.fullPath || "").replace(/\\/g, "/");
+            if (itemNorm === normTarget) {
+                if (item.type === "Folder") {
+                    targetDir = item.fullPath;
+                    targetLevel = item.level + 1;
+                    insertIdx = i + 1;
+                    found = true;
+                } else {
+                    targetDir = item.parentFullPath;
+                    targetLevel = item.level;
+                    insertIdx = i + 1;
+                    found = true;
                 }
+                break;
             }
         }
 
-        if (!targetDir) {
-            targetDir = root.workspacePath || ".";
+        // 2. If not found by fullPath, check if normTarget matches parentFullPath of any items
+        if (!found) {
+            if (normTarget === normWorkspace || !normTarget) {
+                targetDir = root.workspacePath || ".";
+                targetLevel = 0;
+                insertIdx = 0;
+            } else {
+                for (var j = 0; j < fileTreeModel.count; j++) {
+                    var it = fileTreeModel.get(j);
+                    if ((it.parentFullPath || "").replace(/\\/g, "/") === normTarget) {
+                        targetDir = normTarget;
+                        targetLevel = it.level;
+                        insertIdx = j;
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    targetDir = normTarget;
+                    targetLevel = 0;
+                    insertIdx = 0;
+                }
+            }
         }
 
         return { dir: targetDir, level: targetLevel, insertIdx: insertIdx };
     }
 
     function startNewFile(customDir) {
-        var cDir = (typeof customDir === "string") ? customDir : "";
-        var targetInfo = (cDir !== "") ? { dir: cDir, level: 0, insertIdx: fileTreeModel.count } : root.getTargetDirectoryForNewItem();
+        var targetInfo = root.getTargetDirectoryForNewItem(customDir);
         var targetDir = targetInfo.dir;
         var targetLevel = targetInfo.level;
         var insertIdx = targetInfo.insertIdx;
 
-        // Rule 2: Unfold collapsed folder and hierarchy
         root.expandFolderHierarchy(targetDir);
 
         var n = root.nextUntitledIndex;
@@ -1478,7 +1521,7 @@ Rectangle {
             backend.create_file_on_disk(candidatePath);
         }
 
-        // 2. Add to fileTreeModel if not already present
+        // 2. Add to fileTreeModel right at insertIdx
         var found = false;
         for (var f = 0; f < fileTreeModel.count; f++) {
             if (fileTreeModel.get(f).fullPath === candidatePath) {
@@ -1488,7 +1531,8 @@ Rectangle {
             }
         }
         if (!found) {
-            fileTreeModel.insert(Math.min(insertIdx, fileTreeModel.count), {
+            var actualInsert = Math.max(0, Math.min(insertIdx, fileTreeModel.count));
+            fileTreeModel.insert(actualInsert, {
                 name: candidateName,
                 parentId: "",
                 parentFullPath: targetDir.replace(/\\/g, "/"),
@@ -1496,9 +1540,10 @@ Rectangle {
                 level: targetLevel,
                 fullPath: candidatePath
             });
+            insertIdx = actualInsert;
         }
 
-        // 3. Mark for editing & selected (User names the file before opening)
+        // 3. Mark for editing & selected directly in the folder
         root.isCreatingFile = true;
         root.editingFilePath = candidatePath;
         root.selectedFilePath = candidatePath;
@@ -1506,8 +1551,7 @@ Rectangle {
     }
 
     function startNewFolder(customDir) {
-        var cDir = (typeof customDir === "string") ? customDir : "";
-        var targetInfo = (cDir !== "") ? { dir: cDir, level: 0, insertIdx: fileTreeModel.count } : root.getTargetDirectoryForNewItem();
+        var targetInfo = root.getTargetDirectoryForNewItem(customDir);
         var targetDir = targetInfo.dir;
         var targetLevel = targetInfo.level;
         var insertIdx = targetInfo.insertIdx;
@@ -1538,7 +1582,8 @@ Rectangle {
             }
         }
         if (!found) {
-            fileTreeModel.insert(Math.min(insertIdx, fileTreeModel.count), {
+            var actualInsert = Math.max(0, Math.min(insertIdx, fileTreeModel.count));
+            fileTreeModel.insert(actualInsert, {
                 name: candidateName,
                 parentId: "",
                 parentFullPath: targetDir.replace(/\\/g, "/"),
@@ -1546,8 +1591,10 @@ Rectangle {
                 level: targetLevel,
                 fullPath: candidatePath
             });
+            insertIdx = actualInsert;
         }
 
+        root.isCreatingFile = true;
         root.editingFilePath = candidatePath;
         root.selectedFilePath = candidatePath;
         fileListView.positionViewAtIndex(insertIdx, ListView.Contain);

@@ -12,6 +12,7 @@ import json
 import uuid
 import threading
 import subprocess
+import platform
 from typing import Dict, List, Optional, Any, Callable, Union
 
 # Global registry of active SDK instances
@@ -847,6 +848,72 @@ class SettingsEngine:
                 print(f"[ExtensionSDK] Setting callback error for '{key}': {e}")
 
 
+class KeyboardEngine:
+    """Provides keyboard state inspection and modifier checks for extensions.
+    
+    Example:
+        def on_scroll(x, y, dx, dy):
+            if ctx.keyboard.ctrl and ctx.keyboard.alt:
+                # Ctrl + Alt + Mouse Wheel
+                if dy > 0:
+                    ctx.audio.set_music_volume(min(100, ctx.audio.get_music_volume() + 5))
+                elif dy < 0:
+                    ctx.audio.set_music_volume(max(0, ctx.audio.get_music_volume() - 5))
+    """
+    def __init__(self, context: 'DGXExtensionContext'):
+        self._ctx = context
+
+    def is_pressed(self, key_name: str) -> bool:
+        """Checks if a given key or modifier is currently held down.
+        
+        Supported keys: 'ctrl', 'alt', 'shift', 'win', 'space', 'esc', 'tab',
+        or standard characters ('a'-'z', '0'-'9', 'f1'-'f12').
+        """
+        k = key_name.lower().strip()
+        if platform.system() == "Windows":
+            import ctypes
+            vk_map = {
+                'ctrl': 0x11, 'control': 0x11,
+                'alt': 0x12, 'menu': 0x12,
+                'shift': 0x10,
+                'win': 0x5B, 'windows': 0x5B,
+                'space': 0x20,
+                'esc': 0x1B, 'escape': 0x1B,
+                'enter': 0x0D, 'return': 0x0D,
+                'tab': 0x09,
+            }
+            vk = vk_map.get(k)
+            if vk is None and len(k) == 1 and k.isalnum():
+                vk = ord(k.upper())
+            elif vk is None and k.startswith('f') and k[1:].isdigit():
+                f_num = int(k[1:])
+                if 1 <= f_num <= 24:
+                    vk = 0x70 + (f_num - 1)
+            if vk is not None:
+                return bool(ctypes.windll.user32.GetAsyncKeyState(vk) & 0x8000)
+        return False
+
+    @property
+    def ctrl(self) -> bool:
+        """True if the Control key is currently held down."""
+        return self.is_pressed('ctrl')
+
+    @property
+    def alt(self) -> bool:
+        """True if the Alt key is currently held down."""
+        return self.is_pressed('alt')
+
+    @property
+    def shift(self) -> bool:
+        """True if the Shift key is currently held down."""
+        return self.is_pressed('shift')
+
+    @property
+    def win(self) -> bool:
+        """True if the Windows key is currently held down."""
+        return self.is_pressed('win')
+
+
 class ShortcutEngine:
     """Manages keyboard shortcut bindings."""
     def __init__(self, context: 'DGXExtensionContext'):
@@ -855,6 +922,100 @@ class ShortcutEngine:
     def register(self, key: str, callback: Callable, description: str = ""):
         """Register a keyboard shortcut (e.g. 'Ctrl+Alt+K', 'F8', 'Shift+Alt+P')."""
         self._ctx._manager.register_extension_shortcut(self._ctx.extension_id, key, callback, description)
+
+
+class MouseEngine:
+    """Provides mouse input and scroll/wheel event hooks for extensions.
+    
+    Example:
+        def activate(ctx: DGXExtensionContext):
+            ctx.mouse.on_scroll(on_scroll)
+            
+        def on_scroll(x, y, dx, dy):
+            if dy > 0:
+                print("Scrolled UP")
+            elif dy < 0:
+                print("Scrolled DOWN")
+    """
+    def __init__(self, context: 'DGXExtensionContext'):
+        self._ctx = context
+        self._scroll_callbacks: List[Callable] = []
+        self._click_callbacks: List[Callable] = []
+        self._listener = None
+
+    def on_scroll(self, callback: Callable) -> 'MouseEngine':
+        """Registers a listener for mouse scroll / wheel events.
+        
+        Args:
+            callback: Function called on mouse scroll.
+                      Accepts (x: int, y: int, dx: int, dy: int) or (dx: int, dy: int) or (dy: int).
+                      dy > 0: Scrolled UP (e.g. increase volume)
+                      dy < 0: Scrolled DOWN (e.g. decrease volume)
+        """
+        self._scroll_callbacks.append(callback)
+        if hasattr(self._ctx._manager, "register_mouse_scroll_listener"):
+            self._ctx._manager.register_mouse_scroll_listener(self._ctx.extension_id, callback)
+        self._ensure_global_hook()
+        return self
+
+    def on_click(self, callback: Callable) -> 'MouseEngine':
+        """Registers a listener for mouse click events.
+        
+        Args:
+            callback: Function called on mouse click.
+                      Accepts (x: int, y: int, button: str).
+                      button is one of 'left', 'right', 'middle'.
+        """
+        self._click_callbacks.append(callback)
+        if hasattr(self._ctx._manager, "register_mouse_click_listener"):
+            self._ctx._manager.register_mouse_click_listener(self._ctx.extension_id, callback)
+        return self
+
+    def get_position(self) -> Tuple[int, int]:
+        """Returns the current mouse cursor position (x, y) on screen."""
+        if hasattr(self._ctx._manager, "get_cursor_position"):
+            return self._ctx._manager.get_cursor_position()
+        return (0, 0)
+
+    def _ensure_global_hook(self):
+        if self._listener is not None:
+            return
+        try:
+            from pynput import mouse as pynput_mouse
+            def _on_scroll(x, y, dx, dy):
+                for cb in list(self._scroll_callbacks):
+                    try:
+                        import inspect
+                        sig = inspect.signature(cb)
+                        num_params = len(sig.parameters)
+                        if num_params >= 4:
+                            cb(x, y, dx, dy)
+                        elif num_params == 2:
+                            cb(dx, dy)
+                        elif num_params == 1:
+                            cb(dy)
+                        else:
+                            cb(x, y, dx, dy)
+                    except Exception as e:
+                        print(f"[MouseEngine] Global scroll callback error: {e}")
+
+            self._listener = pynput_mouse.Listener(on_scroll=_on_scroll)
+            self._listener.daemon = True
+            self._listener.start()
+        except ImportError:
+            pass
+        except Exception as e:
+            print(f"[MouseEngine] Could not start global mouse hook: {e}")
+
+    def cleanup(self):
+        if self._listener:
+            try:
+                self._listener.stop()
+            except Exception:
+                pass
+            self._listener = None
+        self._scroll_callbacks.clear()
+        self._click_callbacks.clear()
 
 
 class DialogEngine:
@@ -1108,6 +1269,8 @@ class DGXExtensionContext:
         self.particles = ParticleEngine(self)
         self.settings = SettingsEngine(self)
         self.shortcuts = ShortcutEngine(self)
+        self.keyboard = KeyboardEngine(self)
+        self.mouse = MouseEngine(self)
         self.dialogs = DialogEngine(self)
         self.clipboard = ClipboardEngine(self)
         self.notifications = NotificationEngine(self)

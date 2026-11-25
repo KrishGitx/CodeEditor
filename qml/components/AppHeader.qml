@@ -15,6 +15,7 @@ Rectangle {
     property bool explorerVisible: true
     property bool terminalVisible: false
     property bool aiVisible: false
+    property var theme: (typeof appTheme !== "undefined" && appTheme) ? appTheme : null
 
     signal newFileRequested()
     signal openFileRequested()
@@ -45,6 +46,17 @@ Rectangle {
 
     height: 32
     color: theme ? theme.bgHeader : "#181818"
+    radius: 10
+
+    // Fill bottom corners so only top-left and top-right ends of border are rounded
+    Rectangle {
+        anchors.bottom: parent.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: root.radius
+        color: root.color
+        visible: root.radius > 0
+    }
 
     // Bottom single border line separating header from workspace
     Rectangle {
@@ -52,6 +64,7 @@ Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
         height: 1
+        radius: 0.5
         color: theme ? theme.borderSubtle : "#282828"
     }
 
@@ -84,8 +97,8 @@ Rectangle {
 
     RowLayout {
         anchors.fill: parent
-        anchors.leftMargin: 8
-        anchors.rightMargin: 0
+        anchors.leftMargin: 10
+        anchors.rightMargin: 6
         spacing: 4
 
         // 1. DGX Studio Branding
@@ -131,11 +144,20 @@ Rectangle {
                 Menu {
                     id: fileMenu
                     y: fileBtn.height + 2
+                    enter: Transition {
+                        NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
+                        NumberAnimation { property: "scale"; from: 0.95; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
+                    }
+                    exit: Transition {
+                        NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 60; easing.type: Easing.InQuad }
+                        NumberAnimation { property: "scale"; from: 1.0; to: 0.96; duration: 60; easing.type: Easing.InQuad }
+                    }
                     background: Rectangle {
                         implicitWidth: 230
-                        color: theme ? theme.bgPopup : "#252526"
-                        border.color: theme ? theme.borderNormal : "#333333"
-                        radius: theme ? theme.radiusSm : 3
+                        color: (theme && theme.bgPopup && theme.bgPopup !== "#130F15" && theme.bgPopup !== "#000000") ? theme.bgPopup : "#221e25"
+                        border.color: "#4a4a52"
+                        border.width: 1
+                        radius: 4
                     }
 
                     Action { text: "New File\tCtrl+N"; onTriggered: root.newFileRequested() }
@@ -144,20 +166,69 @@ Rectangle {
                     Menu {
                         title: "Open Recent"
                         id: recentProjectsMenu
+                            enter: Transition {
+                                NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
+                                NumberAnimation { property: "scale"; from: 0.95; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
+                            }
+                            exit: Transition {
+                                NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 60; easing.type: Easing.InQuad }
+                                NumberAnimation { property: "scale"; from: 1.0; to: 0.96; duration: 60; easing.type: Easing.InQuad }
+                            }
+                        background: Rectangle {
+                            implicitWidth: 200
+                            color: (theme && theme.bgPopup && theme.bgPopup !== "#130F15" && theme.bgPopup !== "#000000") ? theme.bgPopup : "#221e25"
+                            border.color: "#4a4a52"
+                            border.width: 1
+                            radius: 4
+                        }
+                        delegate: MenuItem {
+                            id: recentItm
+                            implicitHeight: 28
+                            implicitWidth: 200
+                            contentItem: Text {
+                                text: recentItm.text
+                                color: recentItm.highlighted ? (theme ? theme.textBright : "#ffffff") : (theme ? theme.textPrimary : "#cccccc")
+                                font.pixelSize: 12
+                                font.family: theme ? theme.fontFamilyUi : "sans-serif"
+                                verticalAlignment: Text.AlignVCenter
+                                leftPadding: 10
+                                rightPadding: 10
+                                elide: Text.ElideMiddle
+                            }
+                            background: Rectangle {
+                                color: recentItm.highlighted ? (theme ? theme.bgSelected : "#04395e") : "transparent"
+                            }
+                        }
                         Instantiator {
                             model: (typeof settingsBackend !== "undefined" && settingsBackend && settingsBackend.get_recent_projects) ? settingsBackend.get_recent_projects() : []
                             onObjectAdded: function(index, object) { recentProjectsMenu.insertItem(index, object); }
                             onObjectRemoved: function(index, object) { recentProjectsMenu.removeItem(object); }
                             delegate: MenuItem {
+                                id: instItm
+                                implicitHeight: 28
+                                implicitWidth: 200
                                 text: (modelData && modelData.name) ? modelData.name : (modelData ? modelData.toString() : "")
                                 onTriggered: root.openRecentRequested(modelData.path)
+                                contentItem: Text {
+                                    text: instItm.text
+                                    color: instItm.highlighted ? (theme ? theme.textBright : "#ffffff") : (theme ? theme.textPrimary : "#cccccc")
+                                    font.pixelSize: 12
+                                    font.family: theme ? theme.fontFamilyUi : "sans-serif"
+                                    verticalAlignment: Text.AlignVCenter
+                                    leftPadding: 10
+                                    rightPadding: 10
+                                    elide: Text.ElideMiddle
+                                }
+                                background: Rectangle {
+                                    color: instItm.highlighted ? (theme ? theme.bgSelected : "#04395e") : "transparent"
+                                }
                             }
                         }
                     }
-                    MenuSeparator { contentItem: Rectangle { implicitHeight: 1; color: theme ? theme.borderSubtle : "#282828" } }
+                    MenuSeparator { contentItem: Rectangle { implicitHeight: 1; color: theme ? theme.borderSubtle : "#383838" } }
                     Action { text: "Save\tCtrl+S"; onTriggered: root.saveRequested() }
                     Action { text: "Save As...\tCtrl+Shift+S"; onTriggered: root.saveAsRequested() }
-                    MenuSeparator { contentItem: Rectangle { implicitHeight: 1; color: theme ? theme.borderSubtle : "#282828" } }
+                    MenuSeparator { contentItem: Rectangle { implicitHeight: 1; color: theme ? theme.borderSubtle : "#383838" } }
                     Action { text: "Close Tab\tCtrl+W"; onTriggered: root.closeTabRequested() }
                     Action { text: "Exit\tAlt+F4"; onTriggered: Qt.quit() }
 
@@ -222,16 +293,25 @@ Rectangle {
                 Menu {
                     id: editMenu
                     y: editBtn.height + 2
+                    enter: Transition {
+                        NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
+                        NumberAnimation { property: "scale"; from: 0.95; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
+                    }
+                    exit: Transition {
+                        NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 60; easing.type: Easing.InQuad }
+                        NumberAnimation { property: "scale"; from: 1.0; to: 0.96; duration: 60; easing.type: Easing.InQuad }
+                    }
                     background: Rectangle {
                         implicitWidth: 230
-                        color: theme ? theme.bgPopup : "#252526"
-                        border.color: theme ? theme.borderNormal : "#333333"
-                        radius: theme ? theme.radiusSm : 3
+                        color: (theme && theme.bgPopup && theme.bgPopup !== "#130F15" && theme.bgPopup !== "#000000") ? theme.bgPopup : "#221e25"
+                        border.color: "#4a4a52"
+                        border.width: 1
+                        radius: 4
                     }
 
                     Action { text: "Undo\tCtrl+Z"; onTriggered: root.undoRequested() }
                     Action { text: "Redo\tCtrl+Y"; onTriggered: root.redoRequested() }
-                    MenuSeparator { contentItem: Rectangle { implicitHeight: 1; color: theme ? theme.borderSubtle : "#282828" } }
+                    MenuSeparator { contentItem: Rectangle { implicitHeight: 1; color: "#38383e" } }
                     Action { text: "Find\tCtrl+F"; onTriggered: root.findRequested() }
                     Action { text: "Replace\tCtrl+H"; onTriggered: root.replaceRequested() }
                     Action { text: "Format Document\tShift+Alt+F"; onTriggered: root.formatRequested() }
@@ -297,24 +377,33 @@ Rectangle {
                 Menu {
                     id: viewMenu
                     y: viewBtn.height + 2
+                    enter: Transition {
+                        NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
+                        NumberAnimation { property: "scale"; from: 0.95; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
+                    }
+                    exit: Transition {
+                        NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 60; easing.type: Easing.InQuad }
+                        NumberAnimation { property: "scale"; from: 1.0; to: 0.96; duration: 60; easing.type: Easing.InQuad }
+                    }
                     background: Rectangle {
                         implicitWidth: 250
-                        color: theme ? theme.bgPopup : "#252526"
-                        border.color: theme ? theme.borderNormal : "#333333"
-                        radius: theme ? theme.radiusSm : 3
+                        color: (theme && theme.bgPopup && theme.bgPopup !== "#130F15" && theme.bgPopup !== "#000000") ? theme.bgPopup : "#221e25"
+                        border.color: "#4a4a52"
+                        border.width: 1
+                        radius: 4
                     }
 
                     Action { text: "Live Web Preview\tCtrl+Shift+V"; onTriggered: root.openWebPreviewRequested() }
                     Action { text: "Architecture Whiteboard\tCtrl+Alt+W"; onTriggered: root.toggleWhiteboardRequested() }
                     Action { text: "Split Editor Side-by-Side\tCtrl+\\"; onTriggered: root.toggleSplitEditorRequested() }
                     Action { text: "Inline Color Picker\tCtrl+Shift+C"; onTriggered: root.openColorPickerRequested() }
-                    MenuSeparator { contentItem: Rectangle { implicitHeight: 1; color: theme ? theme.borderSubtle : "#282828" } }
+                    MenuSeparator { contentItem: Rectangle { implicitHeight: 1; color: "#38383e" } }
                     Action { text: "Toggle Explorer\tCtrl+B"; onTriggered: root.toggleExplorerRequested() }
                     Action { text: "Toggle Terminal\tCtrl+`"; onTriggered: root.toggleTerminalRequested() }
                     Action { text: "Toggle AI Panel\t"; onTriggered: root.toggleAiRequested() }
                     Action { text: "Toggle Music Panel\t"; onTriggered: root.toggleMusicRequested() }
                     Action { text: "Zen Mode\tCtrl+Shift+Z"; onTriggered: root.toggleZenRequested() }
-                    MenuSeparator { contentItem: Rectangle { implicitHeight: 1; color: theme ? theme.borderSubtle : "#282828" } }
+                    MenuSeparator { contentItem: Rectangle { implicitHeight: 1; color: "#38383e" } }
 
                     Action { text: "Extensions...\tCtrl+Shift+X"; onTriggered: root.extensionsRequested() }
                     Action { text: "Preferences...\tCtrl+,"; onTriggered: root.settingsRequested() }
@@ -380,11 +469,20 @@ Rectangle {
                 Menu {
                     id: runMenu
                     y: runBtn.height + 2
+                    enter: Transition {
+                        NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
+                        NumberAnimation { property: "scale"; from: 0.95; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
+                    }
+                    exit: Transition {
+                        NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 60; easing.type: Easing.InQuad }
+                        NumberAnimation { property: "scale"; from: 1.0; to: 0.96; duration: 60; easing.type: Easing.InQuad }
+                    }
                     background: Rectangle {
                         implicitWidth: 220
-                        color: theme ? theme.bgPopup : "#252526"
-                        border.color: theme ? theme.borderNormal : "#333333"
-                        radius: theme ? theme.radiusSm : 3
+                        color: (theme && theme.bgPopup && theme.bgPopup !== "#130F15" && theme.bgPopup !== "#000000") ? theme.bgPopup : "#221e25"
+                        border.color: "#4a4a52"
+                        border.width: 1
+                        radius: 4
                     }
 
                     Action { text: "Run Active File\tF5"; onTriggered: root.runFileRequested() }
@@ -475,7 +573,8 @@ Rectangle {
             // Minimize
             Rectangle {
                 width: 32
-                height: 32
+                height: 28
+                radius: (theme && theme.currentTheme === "glass") ? 6 : 2
                 color: minMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent"
 
                 VectorIcon {
@@ -499,7 +598,8 @@ Rectangle {
             // Maximize / Restore
             Rectangle {
                 width: 32
-                height: 32
+                height: 28
+                radius: (theme && theme.currentTheme === "glass") ? 6 : 2
                 color: maxMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent"
 
                 VectorIcon {
@@ -534,7 +634,8 @@ Rectangle {
             // Close Application
             Rectangle {
                 width: 36
-                height: 32
+                height: 28
+                radius: (theme && theme.currentTheme === "glass") ? 6 : 2
                 color: closeAppMa.containsMouse ? (theme ? theme.error : "#f14c4c") : "transparent"
 
                 VectorIcon {

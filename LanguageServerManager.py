@@ -194,6 +194,7 @@ class ServerInstance:
 class LanguageServerManager(QObject):
     profilerStatsUpdated = Signal(dict)
     completionsReceived = Signal(str, list)  # language, items
+    symbolsReceived = Signal(str, dict)      # language, { types: [...], functions: [...], properties: [...] }
     logReceived = Signal(str, str, str)      # server_id, level, message
 
     def __init__(self, workspace_path: str = ""):
@@ -203,6 +204,7 @@ class LanguageServerManager(QObject):
         self.active_language = "csharp"
         self.servers: Dict[str, ServerInstance] = {}
         self.activity_log: List[Dict[str, Any]] = []
+        self.sync_requests: Dict[int, List[Any]] = {}
 
         # Initialize default registered servers
         self._register_default_servers()
@@ -344,13 +346,15 @@ class LanguageServerManager(QObject):
             server.status = "ERROR"
             self._add_log(server.id, "error", f"Failed to start {server.name}: {e}")
 
-    def _send_request(self, server: ServerInstance, method: str, params: dict) -> Optional[int]:
+    def _send_request(self, server: ServerInstance, method: str, params: dict, wait_event: Optional[threading.Event] = None) -> Optional[int]:
         if not server.process or server.process.poll() is not None:
             return None
         try:
             req_id = server.msg_id_counter
             server.msg_id_counter += 1
             server.pending_requests[req_id] = time.time()
+            if wait_event:
+                self.sync_requests[req_id] = [wait_event, None]
             server.requests_sent += 1
 
             payload = {"jsonrpc": "2.0", "id": req_id, "method": method, "params": params}
@@ -394,12 +398,42 @@ class LanguageServerManager(QObject):
                 1
             )
 
+        if msg_id in self.sync_requests:
+            pair = self.sync_requests.pop(msg_id)
+            pair[1] = msg.get("result")
+            pair[0].set()
+
         if msg_id == 1:
             self._send_notification(server, "initialized", {})
             return
 
         if "result" in msg:
-            res = msg.get("result") or {}
+            res = msg.get("result")
+            # 1. Document symbols response
+            if isinstance(res, list) and res and isinstance(res[0], dict) and "name" in res[0]:
+                dyn_types = []
+                dyn_funcs = []
+                dyn_props = []
+                for it in res:
+                    n = it.get("name")
+                    if not n:
+                        continue
+                    k = it.get("kind", 0)
+                    d = it.get("detail", "")
+                    if k == 5 or d in ("class", "interface", "type"):
+                        dyn_types.append(n)
+                    elif k in (2, 3, 6) or d in ("function", "method"):
+                        dyn_funcs.append(n)
+                    elif k in (7, 8, 10, 13) or d in ("property", "field", "variable"):
+                        dyn_props.append(n)
+                self.symbolsReceived.emit(server.language, {
+                    "types": dyn_types,
+                    "functions": dyn_funcs,
+                    "properties": dyn_props
+                })
+                return
+
+            # 2. Completions response
             items = []
             if isinstance(res, dict):
                 items = res.get("items") or []
@@ -436,6 +470,9 @@ class LanguageServerManager(QObject):
                     "text": text
                 }
             })
+            self._send_request(server, "textDocument/documentSymbol", {
+                "textDocument": {"uri": clean_uri}
+            })
 
     def notify_did_change(self, file_path: str, language: str, text: str, version: int):
         clean_lang = language.lower()
@@ -445,6 +482,9 @@ class LanguageServerManager(QObject):
             self._send_notification(server, "textDocument/didChange", {
                 "textDocument": {"uri": clean_uri, "version": version},
                 "contentChanges": [{"text": text}]
+            })
+            self._send_request(server, "textDocument/documentSymbol", {
+                "textDocument": {"uri": clean_uri}
             })
 
     def request_completion(self, file_path: str, language: str, line: int, char: int):
@@ -461,6 +501,119 @@ class LanguageServerManager(QObject):
                 "textDocument": {"uri": clean_uri},
                 "position": {"line": line, "character": char}
             })
+
+    def request_hover(self, file_path: str, language: str, line: int, char: int, timeout_sec: float = 0.2) -> Optional[dict]:
+        clean_lang = (language or "").lower().strip()
+        lang_alias = {
+            "cs": "csharp", "c#": "csharp", "py": "python", "rs": "rust",
+            "gd": "gdscript", "js": "javascript", "ts": "javascript", "tsx": "javascript", "jsx": "javascript"
+        }
+        target_lang = lang_alias.get(clean_lang, clean_lang)
+        server = self.servers.get(target_lang)
+        if not server:
+            return None
+
+        if server.status != "RUNNING" or not server.process or server.process.poll() is not None:
+            self._spawn_server(server)
+            return None
+
+        clean_uri = Path(file_path).as_uri() if not file_path.startswith("file://") else file_path
+        ev = threading.Event()
+        req_id = self._send_request(server, "textDocument/hover", {
+            "textDocument": {"uri": clean_uri},
+            "position": {"line": line, "character": char}
+        }, wait_event=ev)
+
+        if not req_id:
+            return None
+
+        if ev.wait(timeout_sec):
+            raw_res = None
+            if req_id in self.sync_requests:
+                raw_res = self.sync_requests.pop(req_id)[1]
+            return self._parse_lsp_hover(raw_res)
+        else:
+            self.sync_requests.pop(req_id, None)
+            return None
+
+    def _parse_lsp_hover(self, result: Any) -> Optional[dict]:
+        if not result or not isinstance(result, dict):
+            return None
+        raw_contents = result.get("contents")
+        if not raw_contents:
+            return None
+
+        text_chunks = []
+        if isinstance(raw_contents, str):
+            text_chunks.append(raw_contents)
+        elif isinstance(raw_contents, dict):
+            if "value" in raw_contents:
+                text_chunks.append(raw_contents["value"])
+        elif isinstance(raw_contents, list):
+            for item in raw_contents:
+                if isinstance(item, str):
+                    text_chunks.append(item)
+                elif isinstance(item, dict) and "value" in item:
+                    text_chunks.append(item["value"])
+
+        full_text = "\n\n".join(text_chunks).strip()
+        if not full_text:
+            return None
+
+        # Extract code signature inside markdown fences if present
+        code_match = re.search(r'```(?:[a-zA-Z0-9_#+-]+)?\r?\n(.*?)```', full_text, re.DOTALL)
+        if code_match:
+            signature = code_match.group(1).strip()
+            doc = full_text.replace(code_match.group(0), "").strip()
+        else:
+            lines = full_text.splitlines()
+            signature = lines[0].strip() if lines else full_text
+            doc = "\n".join(lines[1:]).strip() if len(lines) > 1 else ""
+
+        # Extract parameters from inside parentheses in signature
+        args = []
+        p_match = re.search(r'\((.*)\)', signature, re.DOTALL)
+        if p_match:
+            raw_p = p_match.group(1).strip()
+            if raw_p:
+                curr = []
+                depth = 0
+                for c in raw_p:
+                    if c in '(<[{':
+                        depth += 1
+                        curr.append(c)
+                    elif c in ')>]}':
+                        depth -= 1
+                        curr.append(c)
+                    elif c == ',' and depth == 0:
+                        p = ''.join(curr).strip()
+                        if p:
+                            args.append(p)
+                        curr = []
+                    else:
+                        curr.append(c)
+                last = ''.join(curr).strip()
+                if last:
+                    args.append(last)
+
+        kind = "function"
+        if "class " in signature or "struct " in signature or "interface " in signature:
+            kind = "class"
+        elif "enum " in signature:
+            kind = "enum"
+        elif "(" in signature and ")" in signature:
+            kind = "method"
+
+        sym = signature.split('(')[0].split()[-1] if '(' in signature else signature.split()[-1]
+
+        return {
+            "found": True,
+            "symbol": sym.strip(),
+            "title": signature,
+            "doc": doc or "Definition provided by Language Server.",
+            "kind": kind,
+            "args": args
+        }
 
     @Slot(str)
     def restart_server(self, server_id: str):

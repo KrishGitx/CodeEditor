@@ -117,6 +117,14 @@ Rectangle {
                 width: 220
                 height: Math.min(200, Math.max(36, root.symbolsList.length * 24 + 10))
                 padding: 4
+                enter: Transition {
+                    NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
+                    NumberAnimation { property: "scale"; from: 0.95; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
+                }
+                exit: Transition {
+                    NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 60; easing.type: Easing.InQuad }
+                    NumberAnimation { property: "scale"; from: 1.0; to: 0.96; duration: 60; easing.type: Easing.InQuad }
+                }
                 background: Rectangle {
                     color: (typeof theme !== "undefined" && theme && theme.bgPopup) ? theme.bgPopup : "#18181b"
                     border.color: (typeof theme !== "undefined" && theme && theme.borderNormal) ? theme.borderNormal : "#27272a"

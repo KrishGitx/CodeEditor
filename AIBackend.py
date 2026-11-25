@@ -306,3 +306,13 @@ class AIBackend(QObject):
     @Slot()
     def new_chat(self):
         self.clear_chat()
+
+    @Slot()
+    def prewarm(self):
+        """Proactively warms the ChatGPT client in the background after IDE startup."""
+        if AIBackend._custom_resolver is not None or not custom_api_available:
+            return
+        try:
+            ChatGPTClient(headless=True)
+        except Exception:
+            pass

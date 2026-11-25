@@ -11,11 +11,136 @@ Rectangle {
     property string signature: ""
     property string docText: ""
     property string kind: "function"
+    property var argsList: []
+    property real targetHeadX: 0
+    property real targetHeadY: 0
+    property real targetLineH: 18
+    readonly property bool isMouseOver: tooltipHoverHandler.hovered
 
-    visible: isOpen && (signature.length > 0 || docText.length > 0)
+    HoverHandler {
+        id: tooltipHoverHandler
+        cursorShape: Qt.ArrowCursor
+        onHoveredChanged: {
+            if (!hovered && isOpen) {
+                exitTimer.restart();
+            }
+        }
+    }
+
+    Timer {
+        id: exitTimer
+        interval: 50
+        repeat: false
+        onTriggered: {
+            if (!tooltipHoverHandler.hovered && isOpen) {
+                root.hide();
+            }
+        }
+    }
+
+    function cancelExit() {
+        exitTimer.stop();
+    }
+
+    function parseArgsFromSignature(sig) {
+        if (!sig) return [];
+        var startIdx = sig.indexOf("(");
+        var endIdx = sig.lastIndexOf(")");
+        if (startIdx === -1 || endIdx === -1 || endIdx <= startIdx + 1) return [];
+        var inner = sig.substring(startIdx + 1, endIdx).trim();
+        if (!inner) return [];
+        var result = [];
+        var cur = "";
+        var depth = 0;
+        var inQuote = false;
+        var quoteChar = "";
+        for (var i = 0; i < inner.length; i++) {
+            var c = inner.charAt(i);
+            if ((c === '"' || c === "'") && (i === 0 || inner.charAt(i - 1) !== '\\')) {
+                if (!inQuote) {
+                    inQuote = true;
+                    quoteChar = c;
+                } else if (c === quoteChar) {
+                    inQuote = false;
+                }
+            }
+            if (!inQuote) {
+                if (c === '(' || c === '[' || c === '{') depth++;
+                else if (c === ')' || c === ']' || c === '}') depth--;
+                else if (c === ',' && depth === 0) {
+                    var trimmed = cur.trim();
+                    if (trimmed.length > 0) result.push(trimmed);
+                    cur = "";
+                    continue;
+                }
+            }
+            cur += c;
+        }
+        var lastTrimmed = cur.trim();
+        if (lastTrimmed.length > 0) result.push(lastTrimmed);
+        return result;
+    }
+
+    function showAt(targetX, targetY, sym, sig, doc, symKind, parentW, parentH, targetH, args) {
+        targetHeadX = targetX;
+        targetHeadY = targetY;
+        targetLineH = targetH || 18;
+        symbol = sym || "";
+        signature = sig || "";
+        docText = doc || "";
+        kind = symKind || "function";
+
+        if (args && Array.isArray(args)) {
+            argsList = args;
+        } else if (sig && sig.indexOf("(") !== -1 && sig.indexOf(")") !== -1) {
+            argsList = parseArgsFromSignature(sig);
+        } else {
+            argsList = [];
+        }
+
+        exitTimer.stop();
+        isOpen = true;
+    }
+
+    function hide() {
+        exitTimer.stop();
+        isOpen = false;
+    }
+
+    onOpacityChanged: {
+        if (opacity <= 0.001 && !isOpen) {
+            symbol = "";
+            signature = "";
+            docText = "";
+            argsList = [];
+        }
+    }
+
+    readonly property bool effectivelyVisible: isOpen && (signature.length > 0 || docText.length > 0)
+    visible: opacity > 0.001
+    opacity: effectivelyVisible ? 1.0 : 0.0
+    scale: effectivelyVisible ? 1.0 : 0.95
+    transformOrigin: (targetHeadY - height - 6 >= 4) ? Item.BottomLeft : Item.TopLeft
+
+    Behavior on opacity {
+        NumberAnimation {
+            duration: 75
+            easing.type: Easing.OutQuad
+        }
+    }
+
+    Behavior on scale {
+        NumberAnimation {
+            duration: 75
+            easing.type: Easing.OutQuad
+        }
+    }
+
     z: 9997
-    width: Math.min(Math.max(contentCol.implicitWidth + 32, 380), 680)
-    height: contentCol.implicitHeight + 16
+    width: Math.min(Math.max(contentCol.implicitWidth + 36, 420), 760)
+    height: Math.max(50, contentCol.implicitHeight + 20)
+    x: Math.max(8, Math.min((parent ? parent.width : 800) - width - 12, targetHeadX))
+    y: (targetHeadY - height - 6 >= 4) ? (targetHeadY - height - 6) : (targetHeadY + targetLineH + 6)
     radius: 6
     color: (typeof theme !== "undefined" && theme && theme.bgPopup) ? theme.bgPopup : "#1e1e24"
     border.color: (typeof theme !== "undefined" && theme && theme.borderNormal) ? theme.borderNormal : "#333338"
@@ -32,49 +157,16 @@ Rectangle {
         z: -1
     }
 
-    function showAt(targetX, targetY, sym, sig, doc, symKind, parentW, parentH, targetH) {
-        symbol = sym || "";
-        signature = sig || "";
-        docText = doc || "";
-        kind = symKind || "function";
-
-        var pW = parentW || (parent ? parent.width : 800);
-        var pH = parentH || (parent ? parent.height : 600);
-
-        var calcW = Math.min(Math.max(contentCol.implicitWidth + 32, 380), 680);
-        var estH = 46 + (docText ? Math.min(140, Math.max(30, Math.ceil(docText.length / 45) * 18)) : 0);
-        var calcH = Math.max(contentCol.implicitHeight + 16, estH);
-
-        // Center / anchor on top of the hovered word
-        var posX = Math.max(12, Math.min(pW - calcW - 12, targetX - 16));
-        var posY = targetY - calcH - 8;
-        if (posY < 8) {
-            var lineH = targetH || 20;
-            posY = targetY + lineH + 8; // flip below only if word is on the very top visible row
-        }
-        x = posX;
-        y = posY;
-        width = calcW;
-        isOpen = true;
-    }
-
-    function hide() {
-        isOpen = false;
-        symbol = "";
-        signature = "";
-        docText = "";
-    }
-
     ColumnLayout {
         id: contentCol
         anchors.fill: parent
-        anchors.margins: 8
-        spacing: 6
+        anchors.margins: 10
+        spacing: 8
 
         // Header with Signature
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: sigText.implicitHeight + 10
+            Layout.preferredHeight: sigText.implicitHeight + 12
             radius: 4
             color: (typeof theme !== "undefined" && theme && theme.bgEditor) ? theme.bgEditor : "#141417"
             border.color: (typeof theme !== "undefined" && theme && theme.borderSubtle) ? theme.borderSubtle : "#2b2b30"
@@ -104,6 +196,67 @@ Rectangle {
             }
         }
 
+        // Parameters Section (VS Code style argument chips)
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 5
+            visible: root.kind === "function" || (root.argsList && root.argsList.length > 0)
+
+            RowLayout {
+                spacing: 6
+                Text {
+                    text: "Parameters (" + (root.argsList ? root.argsList.length : 0) + "):"
+                    color: (typeof theme !== "undefined" && theme && theme.textMuted) ? theme.textMuted : "#94a3b8"
+                    font.pixelSize: 10
+                    font.bold: true
+                }
+                Text {
+                    visible: !root.argsList || root.argsList.length === 0
+                    text: "None"
+                    color: (typeof theme !== "undefined" && theme && theme.textSecondary) ? theme.textSecondary : "#64748b"
+                    font.pixelSize: 10
+                    font.italic: true
+                }
+            }
+
+            Flow {
+                Layout.fillWidth: true
+                spacing: 6
+                visible: root.argsList && root.argsList.length > 0
+
+                Repeater {
+                    model: root.argsList || []
+                    Rectangle {
+                        height: 22
+                        width: paramRow.implicitWidth + 14
+                        radius: 4
+                        color: (typeof theme !== "undefined" && theme && theme.bgSurface) ? theme.bgSurface : "#25252b"
+                        border.color: (typeof theme !== "undefined" && theme && theme.borderSubtle) ? theme.borderSubtle : "#383842"
+                        border.width: 1
+
+                        RowLayout {
+                            id: paramRow
+                            anchors.centerIn: parent
+                            spacing: 4
+
+                            VectorIcon {
+                                name: "tag"
+                                size: 9
+                                color: (typeof theme !== "undefined" && theme && theme.accent) ? theme.accent : "#38bdf8"
+                            }
+
+                            Text {
+                                text: modelData
+                                color: (typeof theme !== "undefined" && theme && theme.textBright) ? theme.textBright : "#f1f5f9"
+                                font.pixelSize: 10
+                                font.family: (typeof theme !== "undefined" && theme && (theme.editorFontFamily || theme.fontFamilyMono)) ? (theme.editorFontFamily || theme.fontFamilyMono) : "Consolas, monospace"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Divider
         Rectangle {
             Layout.fillWidth: true
@@ -115,12 +268,12 @@ Rectangle {
         // Documentation Body
         Flickable {
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(docContentText.implicitHeight, 140)
+            Layout.preferredHeight: Math.min(docContentText.implicitHeight, 130)
             contentWidth: width
             contentHeight: docContentText.implicitHeight
             clip: true
             visible: root.docText.length > 0
-            interactive: docContentText.implicitHeight > 140
+            interactive: docContentText.implicitHeight > 130
 
             Text {
                 id: docContentText
@@ -135,4 +288,3 @@ Rectangle {
         }
     }
 }
-

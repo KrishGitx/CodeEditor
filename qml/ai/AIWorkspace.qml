@@ -341,29 +341,50 @@ Rectangle {
         // 3. Input Area
         Rectangle {
             Layout.fillWidth: true
-            height: Math.max(38, Math.min(80, inputTextArea.contentHeight + 14))
+            Layout.preferredHeight: Math.max(38, Math.min(110, inputTextArea.contentHeight + 16))
             color: theme ? theme.bgPanel : "#181818"
+            clip: true
 
             RowLayout {
                 anchors.fill: parent
                 anchors.margins: 4
                 spacing: 4
 
-                ScrollView {
+                Flickable {
+                    id: inputFlickable
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     clip: true
+                    contentWidth: width
+                    contentHeight: inputTextArea.implicitHeight
+                    flickableDirection: Flickable.VerticalFlick
+                    boundsBehavior: Flickable.StopAtBounds
+
+                    ScrollBar.vertical: ScrollBar {
+                        policy: ScrollBar.AsNeeded
+                        width: 4
+                    }
 
                     TextArea {
                         id: inputTextArea
+                        width: inputFlickable.width
                         placeholderText: "Ask AI..."
                         placeholderTextColor: theme ? theme.textMuted : "#656565"
                         color: theme ? theme.textPrimary : "#cccccc"
                         font.pixelSize: 12
                         font.family: theme ? theme.fontFamilyUi : "sans-serif"
-                        wrapMode: TextArea.Wrap
+                        wrapMode: TextEdit.Wrap
                         selectByMouse: true
                         background: null
+
+                        onCursorRectangleChanged: {
+                            var r = cursorRectangle;
+                            if (r.y < inputFlickable.contentY) {
+                                inputFlickable.contentY = r.y;
+                            } else if (r.y + r.height > inputFlickable.contentY + inputFlickable.height) {
+                                inputFlickable.contentY = r.y + r.height - inputFlickable.height;
+                            }
+                        }
 
                         Keys.onPressed: function(event) {
                             if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier)) {

@@ -1,9 +1,9 @@
 {
-  "id": "user.my_first_extension",
+  "id": "user.volume_controls",
   "name": "Volume Controller",
   "version": "1.0.0",
   "author": "DGX",
-  "description": "Controls Volume",
+  "description": "Controls system audio volume using mouse wheel or shortcuts.",
   "main": "main.py",
   "categories": ["Tools", "Productivity"]
 }

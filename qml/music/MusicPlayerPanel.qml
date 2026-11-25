@@ -11,11 +11,25 @@ Rectangle {
     property string currentArtist: "Ready to Play"
     property string currentVideoId: ""
     property string currentCoverUrl: ""
+    property bool isAudioStalled: (typeof musicPlayer !== "undefined" && musicPlayer && musicPlayer.audioStalled !== undefined) ? musicPlayer.audioStalled : false
     property real currentVolume: 0.8
     property string viewMode: "search" // "player" or "search"
-    property string activeCategory: "search" // "search", "liked", "recommended"
+    property string activeCategory: "feed" // "feed", "liked", "playlists"
+    property string playbackOrigin: "feed" // "feed", "search", "playlist", "liked"
     property bool showInfoCard: false
     property bool isCurrentLiked: false
+
+    // Playlists State
+    property string selectedPlaylistId: ""
+    property string selectedPlaylistName: ""
+    property int selectedPlaylistTrackCount: 0
+    property bool showImportBox: false
+    property bool isImportingPlaylist: false
+    property string importStatusText: ""
+    property bool importSuccess: true
+    property var songHistory: []
+    property var activePlaylistTracks: []
+    property bool _isAdvancingSong: false
 
     // Playback Progress Tracking (in seconds)
     property int currentPositionSec: 0
@@ -43,6 +57,7 @@ Rectangle {
         }
         if (typeof musicPlayer !== "undefined" && musicPlayer) {
             root.playbackState = musicPlayer.playbackState || "stopped";
+            root.isAudioStalled = (musicPlayer.audioStalled !== undefined) ? musicPlayer.audioStalled : false;
             if (musicPlayer.currentVideoId) {
                 root.currentVideoId = musicPlayer.currentVideoId;
                 root.currentTitle = musicPlayer.currentTitle || "No Track Selected";
@@ -51,6 +66,8 @@ Rectangle {
                 root.isCurrentLiked = musicPlayer.is_liked ? musicPlayer.is_liked(root.currentVideoId) : false;
             }
         }
+        root.loadPlaylists();
+        root.loadRecommendations();
     }
 
     onCurrentVolumeChanged: {
@@ -59,7 +76,7 @@ Rectangle {
         }
     }
 
-    // Dreamy, Gloomy Animated Ambient Floating Green Aura Background
+    // Dreamy, Gloomy Animated Ambient Floating Gradient Background
     Item {
         anchors.fill: parent
         z: 0
@@ -72,11 +89,11 @@ Rectangle {
             property real timePhase: 0.0
 
             Timer {
-                interval: 35
+                interval: 40
                 running: true
                 repeat: true
                 onTriggered: {
-                    dreamyBgCanvas.timePhase += 0.008; // slow organic dreamy float
+                    dreamyBgCanvas.timePhase += 0.007; // ultra-smooth, slow dreamy breathing speed
                     dreamyBgCanvas.requestPaint();
                 }
             }
@@ -86,85 +103,52 @@ Rectangle {
                 ctx.reset();
                 ctx.clearRect(0, 0, width, height);
 
-                // Base background color
-                var baseColor = (typeof theme !== "undefined" && theme && theme.bgSidebar) ? theme.bgSidebar : "#181818";
-                ctx.fillStyle = baseColor;
-                ctx.fillRect(0, 0, width, height);
-
-                // Determine CD vinyl center if available
-                var vinylCx = width * 0.5;
-                var vinylCy = height * 0.62;
-                if (root.viewMode === "player" && heroVinyl && heroVinyl.visible) {
-                    try {
-                        var pt = heroVinyl.mapToItem(dreamyBgCanvas, heroVinyl.width * 0.5, heroVinyl.height * 0.5);
-                        if (pt && pt.y > 0 && pt.y < height) {
-                            vinylCx = pt.x;
-                            vinylCy = pt.y;
-                        }
-                    } catch (e) {}
-                }
-
-                var p = dreamyBgCanvas.timePhase;
-                var extraHeight = Math.max(0, height - 380);
-
-                // Subtle deep moody gradient: dark at top, richer dusky tint toward bottom
+                // Base vertical gloomy gradient: transparent at top -> moody deep dusk at bottom
                 var baseGrad = ctx.createLinearGradient(0, 0, 0, height);
                 baseGrad.addColorStop(0.0, "transparent");
-                baseGrad.addColorStop(0.4, "#06130e40");
-                baseGrad.addColorStop(0.8, "#091e1630");
-                baseGrad.addColorStop(1.0, "#050b0850");
+                baseGrad.addColorStop(0.25, "transparent");
+                baseGrad.addColorStop(0.6, "#150d2460");
+                baseGrad.addColorStop(1.0, "#0c0817b0");
                 ctx.fillStyle = baseGrad;
                 ctx.fillRect(0, 0, width, height);
 
-                // =================================================================
-                // 1. Core Floaty Green Aura directly behind the CD Vinyl
-                // =================================================================
-                var drift1X = vinylCx + (14 * Math.sin(p * 0.8));
-                var drift1Y = vinylCy + (10 * Math.cos(p * 0.6));
-                // Green aura radius increases with height!
-                var orb1R = Math.max(130, Math.min(width * 1.05, 135 + extraHeight * 0.38));
+                // Floating Glowing Ambient Aurora Orbs (slow organic floating motion)
+                var p = dreamyBgCanvas.timePhase;
 
-                var grad1 = ctx.createRadialGradient(drift1X, drift1Y, 15, drift1X, drift1Y, orb1R);
-                grad1.addColorStop(0.0, "#1e523e38");  // Soft, muted moss / sage glow
-                grad1.addColorStop(0.40, "#143d2e25"); // Deep gloomy forest tone
-                grad1.addColorStop(0.75, "#0b261d12"); // Subtle ambient fade
+                // Orb 1: Moody Deep Amethyst / Magenta Glowing Aura behind vinyl & controls
+                var orb1X = width * (0.4 + 0.3 * Math.sin(p * 0.8));
+                var orb1Y = height * (0.65 + 0.18 * Math.cos(p * 0.6));
+                var orb1R = Math.max(140, width * 0.85);
+
+                var grad1 = ctx.createRadialGradient(orb1X, orb1Y, 15, orb1X, orb1Y, orb1R);
+                grad1.addColorStop(0.0, "#701a7575"); // Rich moody Magenta
+                grad1.addColorStop(0.45, "#3b076445"); // Deep purple aura
                 grad1.addColorStop(1.0, "transparent");
                 ctx.fillStyle = grad1;
                 ctx.beginPath();
-                ctx.arc(drift1X, drift1Y, orb1R, 0, Math.PI * 2);
+                ctx.arc(orb1X, orb1Y, orb1R, 0, Math.PI * 2);
                 ctx.fill();
 
-                // =================================================================
-                // 2. Rising / Increasing Floaty Green Aura into the spacious upper zone
-                //    (Expands and increases when panel is tall without AI panel)
-                // =================================================================
-                if (extraHeight > 15) {
-                    var riseY = Math.max(height * 0.18, vinylCy - (90 + extraHeight * 0.42));
-                    var drift2X = width * (0.5 + 0.16 * Math.cos(p * 0.7));
-                    var drift2Y = riseY + (16 * Math.sin(p * 0.5));
-                    var orb2R = Math.max(140, width * 0.9 + extraHeight * 0.40);
+                // Orb 2: Dreamy Twilight Teal / Ocean Glow
+                var orb2X = width * (0.6 - 0.28 * Math.cos(p * 0.7));
+                var orb2Y = height * (0.78 + 0.14 * Math.sin(p * 0.9));
+                var orb2R = Math.max(150, width * 0.9);
 
-                    var grad2 = ctx.createRadialGradient(drift2X, drift2Y, 20, drift2X, drift2Y, orb2R);
-                    grad2.addColorStop(0.0, "#285e4828");  // Soft atmospheric ambient mist
-                    grad2.addColorStop(0.45, "#1640301a"); // Deep muted sage
-                    grad2.addColorStop(0.80, "#0d261c10"); // Ethereal twilight fade
-                    grad2.addColorStop(1.0, "transparent");
-                    ctx.fillStyle = grad2;
-                    ctx.beginPath();
-                    ctx.arc(drift2X, drift2Y, orb2R, 0, Math.PI * 2);
-                    ctx.fill();
-                }
+                var grad2 = ctx.createRadialGradient(orb2X, orb2Y, 15, orb2X, orb2Y, orb2R);
+                grad2.addColorStop(0.0, "#0891b265"); // Dreamy Deep Teal
+                grad2.addColorStop(0.5, "#155e7535");
+                grad2.addColorStop(1.0, "transparent");
+                ctx.fillStyle = grad2;
+                ctx.beginPath();
+                ctx.arc(orb2X, orb2Y, orb2R, 0, Math.PI * 2);
+                ctx.fill();
 
-                // =================================================================
-                // 3. Ethereal Cyan-Teal / Green Drift Pulse on the perimeter
-                // =================================================================
-                var orb3X = width * (0.55 - 0.22 * Math.sin(p * 0.65));
-                var orb3Y = vinylCy - 20 + (12 * Math.sin(p * 0.9));
-                var orb3R = Math.max(110, width * 0.75 + extraHeight * 0.18);
-
-                var grad3 = ctx.createRadialGradient(orb3X, orb3Y, 15, orb3X, orb3Y, orb3R);
-                grad3.addColorStop(0.0, "#16473d22");  // Subtle teal-forest tint
-                grad3.addColorStop(0.60, "#0c2b2410");
+                // Orb 3: Soft subtle bottom indigo glow
+                var orb3X = width * 0.5;
+                var orb3Y = height * 0.92;
+                var orb3R = width * 0.8;
+                var grad3 = ctx.createRadialGradient(orb3X, orb3Y, 10, orb3X, orb3Y, orb3R);
+                grad3.addColorStop(0.0, "#4338ca40");
                 grad3.addColorStop(1.0, "transparent");
                 ctx.fillStyle = grad3;
                 ctx.beginPath();
@@ -177,7 +161,7 @@ Rectangle {
     Timer {
         id: playbackTimer
         interval: 1000
-        running: root.playbackState === "playing"
+        running: (root.playbackState === "playing") && !root.isAudioStalled
         repeat: true
         onTriggered: {
             if (root.currentPositionSec < root.totalDurationSec) {
@@ -198,12 +182,52 @@ Rectangle {
         id: songListModel
     }
 
+    ListModel {
+        id: playlistsModel
+    }
+
+    ListModel {
+        id: playlistTracksModel
+    }
+
+    Timer {
+        id: advanceDebounceTimer
+        interval: 1200
+        repeat: false
+        onTriggered: root._isAdvancingSong = false
+    }
+
     Connections {
         target: typeof musicPlayer !== "undefined" ? musicPlayer : null
         ignoreUnknownSignals: true
 
+        function onPlaylistsChanged(playlists) {
+            playlistsModel.clear();
+            if (playlists && playlists.length > 0) {
+                for (var i = 0; i < playlists.length; i++) {
+                    playlistsModel.append(playlists[i]);
+                }
+            }
+        }
+
+        function onPlaylistImportStarted(url) {
+            root.isImportingPlaylist = true;
+            root.importStatusText = "Fetching playlist from YouTube...";
+            root.importSuccess = true;
+        }
+
+        function onPlaylistImportCompleted(success, msg, pl) {
+            root.isImportingPlaylist = false;
+            root.importStatusText = msg;
+            root.importSuccess = success;
+            if (success && pl && pl.id) {
+                root.openPlaylist(pl.id, pl.name, pl.trackCount);
+                root.showImportBox = false;
+            }
+        }
+
         function onSearchResults(songs) {
-            if (root.activeCategory !== "search") return;
+            if (root.activeCategory !== "feed" && root.activeCategory !== "search") return;
             songListModel.clear();
             if (!songs || songs.length === 0) return;
             for (var i = 0; i < songs.length; i++) {
@@ -226,11 +250,13 @@ Rectangle {
         }
 
         function onRecommendationsReady(songs) {
-            if (root.activeCategory === "recommended") {
-                songListModel.clear();
-                if (songs && songs.length > 0) {
-                    for (var i = 0; i < songs.length; i++) {
-                        songListModel.append(songs[i]);
+            if (root.activeCategory === "feed" || root.activeCategory === "recommended") {
+                if (musicSearchInput.text.trim().length === 0) {
+                    songListModel.clear();
+                    if (songs && songs.length > 0) {
+                        for (var i = 0; i < songs.length; i++) {
+                            songListModel.append(songs[i]);
+                        }
                     }
                 }
             }
@@ -241,6 +267,10 @@ Rectangle {
             if (state === "playing") {
                 playbackTimer.restart();
             }
+        }
+
+        function onAudioStalledChanged(stalled) {
+            root.isAudioStalled = stalled;
         }
 
         function onCurrentSongChanged(title, artist, videoId, duration) {
@@ -267,9 +297,7 @@ Rectangle {
         }
 
         function onSongFinished(videoId) {
-            if (root.playbackState === "playing" && root.currentPositionSec >= Math.max(10, root.totalDurationSec - 5)) {
-                root.playNextSong();
-            }
+            root.playNextSong();
         }
 
         function onVolumeChanged(vol) {
@@ -310,7 +338,7 @@ Rectangle {
                 Rectangle {
                     width: 22
                     height: 22
-                    radius: 3
+                    radius: (theme && theme.currentTheme === "glass") ? 5 : 3
                     color: modeMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent"
                     visible: true
 
@@ -339,7 +367,7 @@ Rectangle {
                 Rectangle {
                     width: 22
                     height: 22
-                    radius: 3
+                    radius: (theme && theme.currentTheme === "glass") ? 5 : 3
                     color: closeMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent"
 
                     VectorIcon {
@@ -405,7 +433,7 @@ Rectangle {
                         id: heroVinyl
                         anchors.centerIn: parent
                         size: Math.min(156, Math.max(96, playerHeroSection.height > 520 ? 148 : (playerHeroSection.height > 380 ? 128 : 100)))
-                        isPlaying: root.playbackState === "playing"
+                        isPlaying: (root.playbackState === "playing") && !root.isAudioStalled
                         trackTitle: root.currentTitle
                         trackArtist: root.currentArtist
                         coverUrl: (typeof musicPlayer !== "undefined" && musicPlayer && musicPlayer.coverUrl) ? musicPlayer.coverUrl : (root.currentCoverUrl || "")
@@ -460,7 +488,11 @@ Rectangle {
                             renderTarget: Canvas.Image
 
                             property real phase: 0.0
-                            property bool isPlaying: root.playbackState === "playing"
+                            property bool isPlaying: (root.playbackState === "playing") && !root.isAudioStalled
+
+                            onIsPlayingChanged: {
+                                freqCanvas.requestPaint();
+                            }
 
                             Timer {
                                 interval: 40
@@ -483,9 +515,9 @@ Rectangle {
                                 var barWidth = Math.max(2, (width - totalSpacing) / barCount);
 
                                 var grad = ctx.createLinearGradient(0, 0, 0, height);
-                                grad.addColorStop(0.0, "#38bdf880"); // Soft muted sky blue
-                                grad.addColorStop(0.5, "#4338ca65"); // Deep indigo
-                                grad.addColorStop(1.0, "#6366f150"); // Muted dusk violet
+                                grad.addColorStop(0.0, "#4ec9b0"); // Teal/Cyan
+                                grad.addColorStop(0.5, "#0078d4"); // Electric Blue
+                                grad.addColorStop(1.0, "#a855f7"); // Vibrant Purple
 
                                 ctx.fillStyle = grad;
 
@@ -514,7 +546,7 @@ Rectangle {
                                 // Subtle Progress Line at bottom
                                 ctx.fillStyle = "#ffffff30";
                                 ctx.fillRect(0, height - 1.5, width, 1.5);
-                                ctx.fillStyle = theme ? (theme.accentMuted || "#3b5e82") : "#3b5e82";
+                                ctx.fillStyle = theme ? (theme.accent || "#0078d4") : "#0078d4";
                                 ctx.fillRect(0, height - 1.5, width * progressRatio, 1.5);
                             }
                         }
@@ -535,8 +567,8 @@ Rectangle {
                         Item { Layout.fillWidth: true }
 
                         Text {
-                            text: root.playbackState === "playing" ? "FREQUENCY EQ ON" : "STUDIO OFF"
-                            color: root.playbackState === "playing" ? (theme ? (theme.successMuted || "#5e817a") : "#5e817a") : (theme ? theme.textMuted : "#656565")
+                            text: root.isAudioStalled ? "BUFFERING AUDIO..." : (root.playbackOrigin === "search" ? "✦ SMART SIMILAR AUTOPLAY" : (root.playbackState === "playing" ? "FREQUENCY EQ ON" : "STUDIO OFF"))
+                            color: root.isAudioStalled ? "#f59e0b" : (root.playbackOrigin === "search" ? (theme ? (theme.accent || "#38bdf8") : "#38bdf8") : (root.playbackState === "playing" ? (theme ? (theme.successMuted || "#5e817a") : "#5e817a") : (theme ? theme.textMuted : "#656565")))
                             font.pixelSize: 8
                             font.bold: true
                             font.letterSpacing: 0.5
@@ -591,7 +623,7 @@ Rectangle {
                         width: 32
                         height: 32
                         radius: 16
-                        color: playMa.containsMouse ? (theme ? (theme.accentHover || "#3d5e7d") : "#3d5e7d") : (theme ? (theme.accentMuted || "#2e4a62") : "#2e4a62")
+                        color: playMa.containsMouse ? (theme ? (theme.accentHover || "#106ebe") : "#106ebe") : (theme ? (theme.accent || "#0078d4") : "#0078d4")
 
                         VectorIcon {
                             anchors.centerIn: parent
@@ -708,14 +740,14 @@ Rectangle {
                         height: 26
                         radius: 13
                         color: (infoMa.containsMouse || root.showInfoCard) ? (theme ? theme.bgSurfaceActive : "#37373d") : "transparent"
-                        border.color: root.showInfoCard ? (theme ? (theme.accentMuted || "#4b6a8a") : "#4b6a8a") : (theme ? theme.borderNormal : "#333333")
+                        border.color: root.showInfoCard ? (theme ? (theme.accent || "#0078d4") : "#0078d4") : (theme ? theme.borderNormal : "#333333")
                         border.width: 1
 
                         VectorIcon {
                             anchors.centerIn: parent
                             name: "info"
                             size: 12
-                            color: root.showInfoCard ? (theme ? (theme.accentMuted || "#4b6a8a") : "#4b6a8a") : (theme ? theme.textSecondary : "#858585")
+                            color: root.showInfoCard ? (theme ? (theme.accent || "#0078d4") : "#0078d4") : (theme ? theme.textSecondary : "#858585")
                         }
 
                         MouseArea {
@@ -799,7 +831,7 @@ Rectangle {
                 anchors.fill: parent
                 spacing: 0
 
-                // Category Selector Bar (Search / Liked / Recommended)
+                // Category Selector Bar (Feed / Liked / Playlists)
                 Rectangle {
                     Layout.fillWidth: true
                     height: 26
@@ -813,33 +845,56 @@ Rectangle {
                         Rectangle {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            radius: 2
-                            color: root.activeCategory === "search" ? (theme ? theme.bgSurfaceActive : "#2a2d2e") : "transparent"
+                            radius: (theme && theme.currentTheme === "glass") ? 5 : 2
+                            border.width: (theme && theme.currentTheme === "glass") ? 1 : 0
+                            border.color: (theme && theme.currentTheme === "glass") ? (root.activeCategory === "feed" ? "#40ffffff" : "#14ffffff") : "transparent"
+                            color: root.activeCategory === "feed" ? (theme ? theme.bgSurfaceActive : "#2a2d2e") : "transparent"
 
-                            Text {
+                            Row {
                                 anchors.centerIn: parent
-                                text: "Search"
-                                color: root.activeCategory === "search" ? (theme ? theme.textBright : "#ffffff") : (theme ? theme.textMuted : "#888888")
-                                font.pixelSize: 10
-                                font.bold: root.activeCategory === "search"
+                                spacing: 3
+
+                                VectorIcon {
+                                    name: "sparkles"
+                                    size: 9
+                                    color: root.activeCategory === "feed" ? (theme ? (theme.accent || "#38bdf8") : "#38bdf8") : (theme ? theme.textMuted : "#888888")
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+
+                                Text {
+                                    text: "Feed"
+                                    color: root.activeCategory === "feed" ? (theme ? theme.textBright : "#ffffff") : (theme ? theme.textMuted : "#888888")
+                                    font.pixelSize: 10
+                                    font.bold: root.activeCategory === "feed"
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
                             }
 
                             MouseArea {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: root.activeCategory = "search"
+                                onClicked: {
+                                    root.activeCategory = "feed";
+                                    if (musicSearchInput.text.trim().length === 0) {
+                                        root.loadRecommendations();
+                                    } else {
+                                        root.searchMusic();
+                                    }
+                                }
                             }
                         }
 
                         Rectangle {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            radius: 2
+                            radius: (theme && theme.currentTheme === "glass") ? 5 : 2
+                            border.width: (theme && theme.currentTheme === "glass") ? 1 : 0
+                            border.color: (theme && theme.currentTheme === "glass") ? (root.activeCategory === "liked" ? "#40ffffff" : "#14ffffff") : "transparent"
                             color: root.activeCategory === "liked" ? (theme ? theme.bgSurfaceActive : "#2a2d2e") : "transparent"
 
                             Row {
                                 anchors.centerIn: parent
-                                spacing: 4
+                                spacing: 3
 
                                 VectorIcon {
                                     name: "heart-filled"
@@ -870,38 +925,52 @@ Rectangle {
                         Rectangle {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            radius: 2
-                            color: root.activeCategory === "recommended" ? (theme ? theme.bgSurfaceActive : "#2a2d2e") : "transparent"
+                            radius: (theme && theme.currentTheme === "glass") ? 5 : 2
+                            border.width: (theme && theme.currentTheme === "glass") ? 1 : 0
+                            border.color: (theme && theme.currentTheme === "glass") ? (root.activeCategory === "playlists" ? "#40ffffff" : "#14ffffff") : "transparent"
+                            color: root.activeCategory === "playlists" ? (theme ? theme.bgSurfaceActive : "#2a2d2e") : "transparent"
 
-                            Text {
+                            Row {
                                 anchors.centerIn: parent
-                                text: "Recommended"
-                                color: root.activeCategory === "recommended" ? (theme ? theme.accent : "#38bdf8") : (theme ? theme.textMuted : "#888888")
-                                font.pixelSize: 10
-                                font.bold: root.activeCategory === "recommended"
+                                spacing: 3
+
+                                VectorIcon {
+                                    name: "disc"
+                                    size: 8
+                                    color: root.activeCategory === "playlists" ? (theme ? (theme.accent || "#38bdf8") : "#38bdf8") : (theme ? theme.textMuted : "#888888")
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+
+                                Text {
+                                    text: "Playlists"
+                                    color: root.activeCategory === "playlists" ? (theme ? theme.textBright : "#ffffff") : (theme ? theme.textMuted : "#888888")
+                                    font.pixelSize: 10
+                                    font.bold: root.activeCategory === "playlists"
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
                             }
 
                             MouseArea {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
-                                    root.activeCategory = "recommended";
-                                    root.loadRecommendations();
+                                    root.activeCategory = "playlists";
+                                    root.loadPlaylists();
                                 }
                             }
                         }
                     }
                 }
 
-                // Search Input Field (Visible in search category)
+                // Search Input Field (Always available directly inside Feed)
                 Rectangle {
                     Layout.fillWidth: true
                     height: 28
-                    radius: theme ? theme.radiusSm : 3
+                    radius: (theme && theme.currentTheme === "glass") ? 6 : (theme ? theme.radiusSm : 3)
                     color: theme ? theme.bgInput : "#1e1e1e"
-                    border.color: musicSearchInput.activeFocus ? (theme ? theme.accent : "#0078d4") : (theme ? theme.borderSubtle : "#282828")
+                    border.color: musicSearchInput.activeFocus ? (theme ? theme.accent : "#0078d4") : ((theme && theme.currentTheme === "glass") ? "#38ffffff" : (theme ? theme.borderSubtle : "#282828"))
                     border.width: 1
-                    visible: root.activeCategory === "search"
+                    visible: root.activeCategory === "feed"
 
                     RowLayout {
                         anchors.fill: parent
@@ -939,133 +1008,743 @@ Rectangle {
                     }
                 }
 
-                // Song List View
-                Item {
+                // =============================================================
+                // PLAYLISTS HEADER & IMPORT BOX (Visible in playlists category)
+                // =============================================================
+                Rectangle {
                     Layout.fillWidth: true
-                    Layout.fillHeight: true
+                    height: 28
+                    color: theme ? theme.bgHeader : "#161616"
+                    visible: root.activeCategory === "playlists" && root.selectedPlaylistId === ""
 
-                    // Empty state indicator
-                    Rectangle {
-                        anchors.centerIn: parent
-                        width: parent.width - 24
-                        height: 80
-                        color: "transparent"
-                        visible: songListModel.count === 0
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 8
+                        spacing: 6
 
-                        Column {
-                            anchors.centerIn: parent
-                            spacing: 6
+                        Text {
+                            text: "Your Playlists"
+                            color: theme ? theme.textBright : "#ffffff"
+                            font.pixelSize: 10
+                            font.bold: true
+                            Layout.fillWidth: true
+                        }
 
-                            VectorIcon {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                name: root.activeCategory === "liked" ? "heart" : (root.activeCategory === "recommended" ? "sparkles" : "music")
-                                size: 18
-                                color: theme ? theme.textMuted : "#555555"
+                        // "+ Import YT" Button
+                        Rectangle {
+                            height: 20
+                            width: importBtnRow.width + 12
+                            radius: 3
+                            color: importMa.containsMouse ? (theme ? (theme.accentHover || "#106ebe") : "#106ebe") : (theme ? (theme.accent || "#0078d4") : "#0078d4")
+
+                            Row {
+                                id: importBtnRow
+                                anchors.centerIn: parent
+                                spacing: 4
+
+                                VectorIcon {
+                                    name: "download"
+                                    size: 9
+                                    color: "#ffffff"
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+
+                                Text {
+                                    text: root.showImportBox ? "Cancel" : "+ Import YT"
+                                    color: "#ffffff"
+                                    font.pixelSize: 9
+                                    font.bold: true
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
                             }
 
-                            Text {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                text: root.activeCategory === "liked" ? "No liked songs yet" : (root.activeCategory === "recommended" ? "Finding recommendations..." : "No songs yet")
-                                color: theme ? theme.textSecondary : "#888888"
-                                font.pixelSize: 11
-                                font.bold: true
-                            }
-
-                            Text {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                text: root.activeCategory === "liked" ? "Click the heart button to save favorite tracks." : (root.activeCategory === "recommended" ? "Signals based on your loved tracks and artists." : "Type above to search online tracks.")
-                                color: theme ? theme.textMuted : "#666666"
-                                font.pixelSize: 9
+                            MouseArea {
+                                id: importMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    root.showImportBox = !root.showImportBox;
+                                    if (root.showImportBox) {
+                                        root.importStatusText = "";
+                                    }
+                                }
                             }
                         }
                     }
+                }
 
-                    ScrollView {
+                // Expandable Import Box
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: (root.showImportBox && root.activeCategory === "playlists" && root.selectedPlaylistId === "") ? importCol.implicitHeight + 14 : 0
+                    visible: (root.activeCategory === "playlists" && root.selectedPlaylistId === "" && root.showImportBox)
+                    color: theme ? theme.bgSurface : "#202022"
+                    border.color: theme ? theme.borderSubtle : "#282828"
+                    border.width: 1
+                    radius: 3
+                    clip: true
+
+                    ColumnLayout {
+                        id: importCol
                         anchors.fill: parent
-                        clip: true
+                        anchors.margins: 6
+                        spacing: 6
 
-                        ListView {
-                            id: musicListView
-                            anchors.fill: parent
-                            model: songListModel
-                            spacing: 1
-                            boundsBehavior: Flickable.StopAtBounds
+                        Text {
+                            text: "Paste YouTube / YT Music Playlist Link:"
+                            color: theme ? theme.textSecondary : "#94a3b8"
+                            font.pixelSize: 9
+                        }
 
-                            delegate: Rectangle {
-                                width: musicListView.width
-                                height: 36
-                                color: model.videoId === root.currentVideoId ? (theme ? theme.bgSelected : "#04395e") : (songMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent")
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 4
 
-                                RowLayout {
+                            Rectangle {
+                                Layout.fillWidth: true
+                                height: 24
+                                radius: 3
+                                color: theme ? theme.bgInput : "#181818"
+                                border.color: ytPlaylistInput.activeFocus ? (theme ? theme.accent : "#0078d4") : (theme ? theme.borderSubtle : "#333333")
+                                border.width: 1
+
+                                TextInput {
+                                    id: ytPlaylistInput
                                     anchors.fill: parent
-                                    anchors.leftMargin: 8
-                                    anchors.rightMargin: 8
-                                    spacing: 8
+                                    anchors.leftMargin: 6
+                                    anchors.rightMargin: 6
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    color: theme ? theme.textBright : "#ffffff"
+                                    font.pixelSize: 10
+                                    selectByMouse: true
 
-                                    // Track Cover Thumbnail / Icon
-                                    Rectangle {
-                                        width: 24
-                                        height: 24
-                                        radius: 3
-                                        color: theme ? theme.bgSurface : "#202022"
-                                        clip: true
-
-                                        Image {
-                                            anchors.fill: parent
-                                            source: (model.coverUrl && model.coverUrl.length > 0) ? model.coverUrl : ""
-                                            fillMode: Image.PreserveAspectCrop
-                                            asynchronous: true
-                                            cache: true
-                                            visible: status === Image.Ready
-                                        }
-
-                                        VectorIcon {
-                                            anchors.centerIn: parent
-                                            name: (model.videoId === root.currentVideoId && root.playbackState === "playing") ? "disc" : "play"
-                                            size: 10
-                                            color: model.videoId === root.currentVideoId ? (theme ? theme.accent : "#0078d4") : (theme ? theme.textMuted : "#656565")
-                                            visible: !model.coverUrl || model.coverUrl.length === 0
-                                        }
+                                    Text {
+                                        anchors.fill: parent
+                                        verticalAlignment: Text.AlignVCenter
+                                        text: "https://youtube.com/playlist?list=..."
+                                        color: theme ? theme.textMuted : "#666666"
+                                        font.pixelSize: 9
+                                        visible: !ytPlaylistInput.text && !ytPlaylistInput.activeFocus
                                     }
 
-                                    ColumnLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 1
-
-                                        Text {
-                                            text: model.title || "Track"
-                                            color: model.videoId === root.currentVideoId ? (theme ? theme.textBright : "#ffffff") : (theme ? theme.textPrimary : "#cccccc")
-                                            font.pixelSize: 11
-                                            font.bold: model.videoId === root.currentVideoId
-                                            elide: Text.ElideRight
-                                            Layout.fillWidth: true
-                                        }
-
-                                        Text {
-                                            text: model.artist || "Artist"
-                                            color: theme ? theme.textMuted : "#656565"
-                                            font.pixelSize: 9
-                                            elide: Text.ElideRight
-                                            Layout.fillWidth: true
+                                    onAccepted: {
+                                        if (ytPlaylistInput.text.trim()) {
+                                            root.importYoutubePlaylist(ytPlaylistInput.text.trim());
                                         }
                                     }
+                                }
+                            }
 
-                                    // Like indicator in list item
-                                    VectorIcon {
-                                        name: "heart-filled"
-                                        size: 9
-                                        color: "#b85d6e"
-                                        visible: (typeof musicPlayer !== "undefined" && musicPlayer && musicPlayer.is_liked) ? musicPlayer.is_liked(model.videoId) : false
-                                    }
+                            Rectangle {
+                                width: 54
+                                height: 24
+                                radius: 3
+                                color: root.isImportingPlaylist ? "#555555" : (doImportMa.containsMouse ? (theme ? theme.accentHover : "#106ebe") : (theme ? theme.accent : "#0078d4"))
+                                enabled: !root.isImportingPlaylist && ytPlaylistInput.text.trim().length > 0
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: root.isImportingPlaylist ? "..." : "Import"
+                                    color: "#ffffff"
+                                    font.pixelSize: 10
+                                    font.bold: true
                                 }
 
                                 MouseArea {
-                                    id: songMa
+                                    id: doImportMa
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: {
-                                        root.playSong(model.videoId, model.title, model.artist, model.duration || 210);
+                                        if (ytPlaylistInput.text.trim()) {
+                                            root.importYoutubePlaylist(ytPlaylistInput.text.trim());
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: root.importStatusText
+                            color: root.importSuccess ? (theme ? theme.accent : "#38bdf8") : "#ef4444"
+                            font.pixelSize: 9
+                            visible: root.importStatusText.length > 0
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
+                        }
+                    }
+
+                    Behavior on Layout.preferredHeight {
+                        NumberAnimation { duration: 150 }
+                    }
+                }
+
+                // Playlist Detail Header Bar
+                Rectangle {
+                    Layout.fillWidth: true
+                    height: 30
+                    color: theme ? theme.bgHeader : "#161616"
+                    visible: root.activeCategory === "playlists" && root.selectedPlaylistId !== ""
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 6
+                        anchors.rightMargin: 8
+                        spacing: 6
+
+                        // Back Button
+                        Rectangle {
+                            width: 22
+                            height: 22
+                            radius: 3
+                            color: backPlMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent"
+
+                            VectorIcon {
+                                anchors.centerIn: parent
+                                name: "arrow-left"
+                                size: 10
+                                color: theme ? theme.textSecondary : "#858585"
+                            }
+
+                            MouseArea {
+                                id: backPlMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.selectedPlaylistId = ""
+                            }
+                        }
+
+                        Text {
+                            text: root.selectedPlaylistName
+                            color: theme ? theme.textBright : "#ffffff"
+                            font.pixelSize: 11
+                            font.bold: true
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
+                        }
+
+                        Text {
+                            text: playlistTracksModel.count + " tracks"
+                            color: theme ? theme.textMuted : "#888888"
+                            font.pixelSize: 9
+                        }
+
+                        // Play All Button
+                        Rectangle {
+                            height: 20
+                            width: 48
+                            radius: 3
+                            color: playAllMa.containsMouse ? (theme ? theme.accentHover : "#106ebe") : (theme ? theme.accent : "#0078d4")
+
+                            Row {
+                                anchors.centerIn: parent
+                                spacing: 3
+
+                                VectorIcon {
+                                    name: "play"
+                                    size: 8
+                                    color: "#ffffff"
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+
+                                Text {
+                                    text: "Play"
+                                    color: "#ffffff"
+                                    font.pixelSize: 9
+                                    font.bold: true
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                            }
+
+                            MouseArea {
+                                id: playAllMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.playPlaylistAll(root.selectedPlaylistId)
+                            }
+                        }
+                    }
+                }
+
+                // =============================================================
+                // MAIN CONTENT LIST CONTAINER (Search / Liked / Playlists)
+                // =============================================================
+                Item {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+
+                    // ---------------------------------------------------------
+                    // 1. STANDARD SEARCH / LIKED / RECOMMENDED LIST
+                    // ---------------------------------------------------------
+                    Item {
+                        anchors.fill: parent
+                        visible: root.activeCategory !== "playlists"
+
+                        // Empty state indicator
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: parent.width - 24
+                            height: 80
+                            color: "transparent"
+                            visible: songListModel.count === 0
+
+                            Column {
+                                anchors.centerIn: parent
+                                spacing: 6
+
+                                VectorIcon {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    name: root.activeCategory === "liked" ? "heart" : (root.activeCategory === "recommended" ? "sparkles" : "music")
+                                    size: 18
+                                    color: theme ? theme.textMuted : "#555555"
+                                }
+
+                                Text {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    text: root.activeCategory === "liked" ? "No liked songs yet" : (root.activeCategory === "recommended" ? "Finding recommendations..." : "No songs yet")
+                                    color: theme ? theme.textSecondary : "#888888"
+                                    font.pixelSize: 11
+                                    font.bold: true
+                                }
+
+                                Text {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    text: root.activeCategory === "liked" ? "Click the heart button to save favorite tracks." : (root.activeCategory === "recommended" ? "Signals based on your loved tracks and artists." : "Type above to search online tracks.")
+                                    color: theme ? theme.textMuted : "#666666"
+                                    font.pixelSize: 9
+                                }
+                            }
+                        }
+
+                        ScrollView {
+                            anchors.fill: parent
+                            clip: true
+
+                            ListView {
+                                id: musicListView
+                                anchors.fill: parent
+                                model: songListModel
+                                spacing: 1
+                                boundsBehavior: Flickable.StopAtBounds
+
+                                delegate: Rectangle {
+                                    width: musicListView.width
+                                    height: 36
+                                    color: model.videoId === root.currentVideoId ? (theme ? theme.bgSelected : "#04395e") : (songMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent")
+
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 8
+                                        anchors.rightMargin: 8
+                                        spacing: 8
+
+                                        Rectangle {
+                                            width: 24
+                                            height: 24
+                                            radius: 3
+                                            color: theme ? theme.bgSurface : "#202022"
+                                            clip: true
+
+                                            Image {
+                                                anchors.fill: parent
+                                                source: (model.coverUrl && model.coverUrl.length > 0) ? model.coverUrl : ""
+                                                fillMode: Image.PreserveAspectCrop
+                                                asynchronous: true
+                                                cache: true
+                                                visible: status === Image.Ready
+                                            }
+
+                                            VectorIcon {
+                                                anchors.centerIn: parent
+                                                name: (model.videoId === root.currentVideoId && root.playbackState === "playing") ? "disc" : "play"
+                                                size: 10
+                                                color: model.videoId === root.currentVideoId ? (theme ? theme.accent : "#0078d4") : (theme ? theme.textMuted : "#656565")
+                                                visible: !model.coverUrl || model.coverUrl.length === 0
+                                            }
+                                        }
+
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 1
+
+                                            Text {
+                                                text: model.title || "Track"
+                                                color: model.videoId === root.currentVideoId ? (theme ? theme.textBright : "#ffffff") : (theme ? theme.textPrimary : "#cccccc")
+                                                font.pixelSize: 11
+                                                font.bold: model.videoId === root.currentVideoId
+                                                elide: Text.ElideRight
+                                                Layout.fillWidth: true
+                                            }
+
+                                            Text {
+                                                text: model.artist || "Artist"
+                                                color: theme ? theme.textMuted : "#656565"
+                                                font.pixelSize: 9
+                                                elide: Text.ElideRight
+                                                Layout.fillWidth: true
+                                            }
+                                        }
+
+                                        VectorIcon {
+                                            name: "heart-filled"
+                                            size: 9
+                                            color: "#b85d6e"
+                                            visible: (typeof musicPlayer !== "undefined" && musicPlayer && musicPlayer.is_liked) ? musicPlayer.is_liked(model.videoId) : false
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        id: songMa
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            root.playSong(model.videoId, model.title, model.artist, model.duration || 210, root.activeCategory);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // ---------------------------------------------------------
+                    // 2. PLAYLISTS OVERVIEW LIST (When selectedPlaylistId === "")
+                    // ---------------------------------------------------------
+                    Item {
+                        anchors.fill: parent
+                        visible: root.activeCategory === "playlists" && root.selectedPlaylistId === ""
+
+                        // Empty state indicator
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: parent.width - 24
+                            height: 90
+                            color: "transparent"
+                            visible: playlistsModel.count === 0
+
+                            Column {
+                                anchors.centerIn: parent
+                                spacing: 6
+
+                                VectorIcon {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    name: "disc"
+                                    size: 20
+                                    color: theme ? theme.textMuted : "#555555"
+                                }
+
+                                Text {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    text: "No playlists yet"
+                                    color: theme ? theme.textSecondary : "#888888"
+                                    font.pixelSize: 11
+                                    font.bold: true
+                                }
+
+                                Text {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    text: "Click '+ Import YT' above and paste any YouTube playlist URL."
+                                    color: theme ? theme.textMuted : "#666666"
+                                    font.pixelSize: 9
+                                }
+                            }
+                        }
+
+                        ScrollView {
+                            anchors.fill: parent
+                            clip: true
+
+                            ListView {
+                                id: playlistsListView
+                                anchors.fill: parent
+                                model: playlistsModel
+                                spacing: 2
+                                boundsBehavior: Flickable.StopAtBounds
+
+                                delegate: Rectangle {
+                                    width: playlistsListView.width
+                                    height: 44
+                                    radius: 3
+                                    color: plMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent"
+
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 8
+                                        anchors.rightMargin: 8
+                                        spacing: 8
+
+                                        Rectangle {
+                                            width: 32
+                                            height: 32
+                                            radius: 3
+                                            color: theme ? theme.bgSurface : "#202022"
+                                            clip: true
+
+                                            Image {
+                                                anchors.fill: parent
+                                                source: (model.coverUrl && model.coverUrl.length > 0) ? model.coverUrl : ""
+                                                fillMode: Image.PreserveAspectCrop
+                                                asynchronous: true
+                                                cache: true
+                                                visible: status === Image.Ready
+                                            }
+
+                                            VectorIcon {
+                                                anchors.centerIn: parent
+                                                name: "disc"
+                                                size: 13
+                                                color: theme ? (theme.accent || "#0078d4") : "#0078d4"
+                                                visible: !model.coverUrl || model.coverUrl.length === 0
+                                            }
+                                        }
+
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 1
+
+                                            Text {
+                                                text: model.name || "Untitled Playlist"
+                                                color: theme ? theme.textBright : "#ffffff"
+                                                font.pixelSize: 11
+                                                font.bold: true
+                                                elide: Text.ElideRight
+                                                Layout.fillWidth: true
+                                            }
+
+                                            Text {
+                                                text: (model.trackCount || 0) + " tracks • YouTube Import"
+                                                color: theme ? theme.textMuted : "#858585"
+                                                font.pixelSize: 9
+                                                elide: Text.ElideRight
+                                                Layout.fillWidth: true
+                                            }
+                                        }
+
+                                        // Play Playlist Button
+                                        Rectangle {
+                                            width: 24
+                                            height: 24
+                                            radius: 12
+                                            color: plPlayMa.containsMouse ? (theme ? theme.accentHover : "#106ebe") : (theme ? theme.accent : "#0078d4")
+
+                                            VectorIcon {
+                                                anchors.centerIn: parent
+                                                name: "play"
+                                                size: 9
+                                                color: "#ffffff"
+                                            }
+
+                                            ToolTip.visible: plPlayMa.containsMouse
+                                            ToolTip.text: "Play Playlist"
+
+                                            MouseArea {
+                                                id: plPlayMa
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: {
+                                                    root.openPlaylist(model.id, model.name, model.trackCount);
+                                                    root.playPlaylistAll(model.id);
+                                                }
+                                            }
+                                        }
+
+                                        // Delete Playlist Button
+                                        Rectangle {
+                                            width: 20
+                                            height: 20
+                                            radius: 2
+                                            color: plDelMa.containsMouse ? "#ef444430" : "transparent"
+
+                                            VectorIcon {
+                                                anchors.centerIn: parent
+                                                name: "close"
+                                                size: 8
+                                                color: plDelMa.containsMouse ? "#ef4444" : (theme ? theme.textMuted : "#666666")
+                                            }
+
+                                            ToolTip.visible: plDelMa.containsMouse
+                                            ToolTip.text: "Delete Playlist"
+
+                                            MouseArea {
+                                                id: plDelMa
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: root.deletePlaylist(model.id)
+                                            }
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        id: plMa
+                                        anchors.fill: parent
+                                        anchors.rightMargin: 52
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.openPlaylist(model.id, model.name, model.trackCount)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // ---------------------------------------------------------
+                    // 3. PLAYLIST TRACKS DETAIL LIST (When selectedPlaylistId !== "")
+                    // ---------------------------------------------------------
+                    Item {
+                        anchors.fill: parent
+                        visible: root.activeCategory === "playlists" && root.selectedPlaylistId !== ""
+
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: parent.width - 24
+                            height: 70
+                            color: "transparent"
+                            visible: playlistTracksModel.count === 0
+
+                            Column {
+                                anchors.centerIn: parent
+                                spacing: 4
+
+                                Text {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    text: "No tracks in this playlist"
+                                    color: theme ? theme.textSecondary : "#888888"
+                                    font.pixelSize: 11
+                                    font.bold: true
+                                }
+                            }
+                        }
+
+                        ScrollView {
+                            anchors.fill: parent
+                            clip: true
+
+                            ListView {
+                                id: playlistTracksListView
+                                anchors.fill: parent
+                                model: playlistTracksModel
+                                spacing: 1
+                                boundsBehavior: Flickable.StopAtBounds
+
+                                delegate: Rectangle {
+                                    width: playlistTracksListView.width
+                                    height: 36
+                                    color: model.videoId === root.currentVideoId ? (theme ? theme.bgSelected : "#04395e") : (trackMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent")
+
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 8
+                                        anchors.rightMargin: 8
+                                        spacing: 8
+
+                                        Rectangle {
+                                            width: 24
+                                            height: 24
+                                            radius: 3
+                                            color: theme ? theme.bgSurface : "#202022"
+                                            clip: true
+
+                                            Image {
+                                                anchors.fill: parent
+                                                source: (model.coverUrl && model.coverUrl.length > 0) ? model.coverUrl : ""
+                                                fillMode: Image.PreserveAspectCrop
+                                                asynchronous: true
+                                                cache: true
+                                                visible: status === Image.Ready
+                                            }
+
+                                            VectorIcon {
+                                                anchors.centerIn: parent
+                                                name: (model.videoId === root.currentVideoId && root.playbackState === "playing") ? "disc" : "play"
+                                                size: 10
+                                                color: model.videoId === root.currentVideoId ? (theme ? theme.accent : "#0078d4") : (theme ? theme.textMuted : "#656565")
+                                                visible: !model.coverUrl || model.coverUrl.length === 0
+                                            }
+                                        }
+
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 1
+
+                                            Text {
+                                                text: model.title || "Track"
+                                                color: model.videoId === root.currentVideoId ? (theme ? theme.textBright : "#ffffff") : (theme ? theme.textPrimary : "#cccccc")
+                                                font.pixelSize: 11
+                                                font.bold: model.videoId === root.currentVideoId
+                                                elide: Text.ElideRight
+                                                Layout.fillWidth: true
+                                            }
+
+                                            Text {
+                                                text: model.artist || "Artist"
+                                                color: theme ? theme.textMuted : "#656565"
+                                                font.pixelSize: 9
+                                                elide: Text.ElideRight
+                                                Layout.fillWidth: true
+                                            }
+                                        }
+
+                                        Text {
+                                            text: model.durationText || ""
+                                            color: theme ? theme.textMuted : "#666666"
+                                            font.pixelSize: 9
+                                            font.family: theme ? theme.fontFamilyMono : "monospace"
+                                        }
+
+                                        VectorIcon {
+                                            name: "heart-filled"
+                                            size: 9
+                                            color: "#b85d6e"
+                                            visible: (typeof musicPlayer !== "undefined" && musicPlayer && musicPlayer.is_liked) ? musicPlayer.is_liked(model.videoId) : false
+                                        }
+
+                                        // Remove track from playlist button (x)
+                                        Rectangle {
+                                            width: 18
+                                            height: 18
+                                            radius: 2
+                                            color: delTrackMa.containsMouse ? "#ef444430" : "transparent"
+
+                                            VectorIcon {
+                                                anchors.centerIn: parent
+                                                name: "close"
+                                                size: 7
+                                                color: delTrackMa.containsMouse ? "#ef4444" : (theme ? theme.textMuted : "#666666")
+                                            }
+
+                                            ToolTip.visible: delTrackMa.containsMouse
+                                            ToolTip.text: "Remove from playlist"
+
+                                            MouseArea {
+                                                id: delTrackMa
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: root.removeTrackFromPlaylist(root.selectedPlaylistId, model.videoId)
+                                            }
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        id: trackMa
+                                        anchors.fill: parent
+                                        anchors.rightMargin: 46
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            var tList = [];
+                                            for (var i = 0; i < playlistTracksModel.count; i++) {
+                                                tList.push(playlistTracksModel.get(i));
+                                            }
+                                            root.activePlaylistTracks = tList;
+                                            root.playSong(model.videoId, model.title, model.artist, model.duration || 210, "playlist");
+                                        }
                                     }
                                 }
                             }
@@ -1101,7 +1780,7 @@ Rectangle {
                                 anchors.centerIn: parent
                                 name: root.playbackState === "playing" ? "disc" : "music"
                                 size: 12
-                                color: theme ? (theme.accentMuted || "#4b6a8a") : "#4b6a8a"
+                                color: theme ? (theme.accent || "#0078d4") : "#0078d4"
                             }
                         }
 
@@ -1133,7 +1812,7 @@ Rectangle {
                             width: 24
                             height: 24
                             radius: 12
-                            color: miniPlayMa.containsMouse ? (theme ? (theme.accentHover || "#3d5e7d") : "#3d5e7d") : (theme ? (theme.accentMuted || "#2e4a62") : "#2e4a62")
+                            color: miniPlayMa.containsMouse ? (theme ? (theme.accentHover || "#106ebe") : "#106ebe") : (theme ? (theme.accent || "#0078d4") : "#0078d4")
 
                             VectorIcon {
                                 anchors.centerIn: parent
@@ -1222,6 +1901,77 @@ Rectangle {
         }
     }
 
+    function loadPlaylists() {
+        playlistsModel.clear();
+        if (typeof musicPlayer !== "undefined" && musicPlayer && musicPlayer.get_playlists) {
+            var pls = musicPlayer.get_playlists();
+            if (pls && pls.length > 0) {
+                for (var i = 0; i < pls.length; i++) {
+                    playlistsModel.append(pls[i]);
+                }
+            }
+        }
+    }
+
+    function openPlaylist(plId, plName, count) {
+        root.selectedPlaylistId = plId;
+        root.selectedPlaylistName = plName;
+        root.selectedPlaylistTrackCount = count || 0;
+        root.loadPlaylistTracks(plId);
+    }
+
+    function loadPlaylistTracks(plId) {
+        playlistTracksModel.clear();
+        if (typeof musicPlayer !== "undefined" && musicPlayer && musicPlayer.get_playlist_tracks) {
+            var tracks = musicPlayer.get_playlist_tracks(plId);
+            if (tracks && tracks.length > 0) {
+                for (var i = 0; i < tracks.length; i++) {
+                    playlistTracksModel.append(tracks[i]);
+                }
+            }
+        }
+    }
+
+    function deletePlaylist(plId) {
+        if (typeof musicPlayer !== "undefined" && musicPlayer && musicPlayer.delete_playlist) {
+            musicPlayer.delete_playlist(plId);
+        }
+        if (root.selectedPlaylistId === plId) {
+            root.selectedPlaylistId = "";
+        }
+        root.loadPlaylists();
+        root.loadRecommendations();
+    }
+
+    function removeTrackFromPlaylist(plId, videoId) {
+        if (typeof musicPlayer !== "undefined" && musicPlayer && musicPlayer.remove_track_from_playlist) {
+            musicPlayer.remove_track_from_playlist(plId, videoId);
+        }
+        root.loadPlaylistTracks(plId);
+        root.loadPlaylists();
+        root.loadRecommendations();
+    }
+
+    function importYoutubePlaylist(url) {
+        var u = (url || "").trim();
+        if (!u) return;
+        if (typeof musicPlayer !== "undefined" && musicPlayer && musicPlayer.import_youtube_playlist) {
+            musicPlayer.import_youtube_playlist(u);
+        }
+    }
+
+    function playPlaylistAll(plId) {
+        if (playlistTracksModel.count > 0) {
+            var tList = [];
+            for (var i = 0; i < playlistTracksModel.count; i++) {
+                tList.push(playlistTracksModel.get(i));
+            }
+            root.activePlaylistTracks = tList;
+            var first = playlistTracksModel.get(0);
+            root.playSong(first.videoId, first.title, first.artist, first.duration || 210, "playlist");
+        }
+    }
+
     function searchMusic() {
         var q = musicSearchInput.text.trim();
         if (!q) return;
@@ -1230,7 +1980,10 @@ Rectangle {
         }
     }
 
-    function playSong(vid, title, artist, dur) {
+    function playSong(vid, title, artist, dur, origin) {
+        if (origin) {
+            root.playbackOrigin = origin;
+        }
         root.currentVideoId = vid;
         root.currentTitle = title || "Track";
         root.currentArtist = artist || "Artist";
@@ -1238,6 +1991,23 @@ Rectangle {
         root.currentPositionSec = 0;
         root.viewMode = "player";
         root.playbackState = "loading";
+
+        // Track playback history
+        root.songHistory.push({
+            videoId: vid,
+            title: root.currentTitle,
+            artist: root.currentArtist,
+            duration: root.totalDurationSec,
+            origin: root.playbackOrigin
+        });
+        if (root.songHistory.length > 50) {
+            root.songHistory.shift();
+        }
+
+        // If playing from feed or search, pre-fetch similar tracks for smart autoplay!
+        if ((root.playbackOrigin === "feed" || root.playbackOrigin === "search") && typeof musicPlayer !== "undefined" && musicPlayer && musicPlayer.prepare_similar_songs) {
+            musicPlayer.prepare_similar_songs(vid, root.currentTitle, root.currentArtist);
+        }
 
         if (typeof musicPlayer !== "undefined" && musicPlayer && musicPlayer.play_song) {
             musicPlayer.play_song(vid);
@@ -1248,7 +2018,7 @@ Rectangle {
 
     function togglePlayPause() {
         if (root.playbackState === "stopped" && root.currentVideoId) {
-            root.playSong(root.currentVideoId, root.currentTitle, root.currentArtist, root.totalDurationSec);
+            root.playSong(root.currentVideoId, root.currentTitle, root.currentArtist, root.totalDurationSec, root.playbackOrigin);
             return;
         }
         if (typeof musicPlayer !== "undefined" && musicPlayer && musicPlayer.toggle_play_pause) {
@@ -1274,23 +2044,91 @@ Rectangle {
     }
 
     function playNextSong() {
+        if (root._isAdvancingSong) return;
+        root._isAdvancingSong = true;
+        advanceDebounceTimer.restart();
+
+        // 1. PLAYLIST AUTOPLAY: Next track in active playlist
+        if (root.playbackOrigin === "playlist") {
+            var list = root.activePlaylistTracks;
+            if (!list || list.length === 0) {
+                if (playlistTracksModel.count > 0) {
+                    var fallbackList = [];
+                    for (var m = 0; m < playlistTracksModel.count; m++) fallbackList.push(playlistTracksModel.get(m));
+                    list = fallbackList;
+                    root.activePlaylistTracks = fallbackList;
+                }
+            }
+            if (list && list.length > 0) {
+                var curPlIdx = -1;
+                for (var p = 0; p < list.length; p++) {
+                    if (list[p].videoId === root.currentVideoId) {
+                        curPlIdx = p;
+                        break;
+                    }
+                }
+                var nextPlIdx = curPlIdx + 1;
+                if (nextPlIdx < list.length) {
+                    var plSong = list[nextPlIdx];
+                    root.playSong(plSong.videoId, plSong.title, plSong.artist, plSong.duration || 210, "playlist");
+                } else {
+                    // Reached end of playlist -> loop to first track
+                    var firstPl = list[0];
+                    root.playSong(firstPl.videoId, firstPl.title, firstPl.artist, firstPl.duration || 210, "playlist");
+                }
+                return;
+            }
+            root.stopPlayback();
+            return;
+        }
+
+        // 2. FEED & SEARCH AUTOPLAY: Next track is random from similar recommendations or feed
+        if (root.playbackOrigin === "feed" || root.playbackOrigin === "search") {
+            // First check smart similar recommendations queue
+            if (typeof musicPlayer !== "undefined" && musicPlayer && musicPlayer.get_next_similar_song) {
+                var sim = musicPlayer.get_next_similar_song();
+                if (sim && sim.videoId) {
+                    root.playSong(sim.videoId, sim.title, sim.artist, sim.duration || 210, root.playbackOrigin);
+                    return;
+                }
+            }
+            // Fallback: Pick random song from active feed / search list (excluding current)
+            if (songListModel.count > 0) {
+                var eligible = [];
+                for (var i = 0; i < songListModel.count; i++) {
+                    var item = songListModel.get(i);
+                    if (item.videoId !== root.currentVideoId) {
+                        eligible.push(item);
+                    }
+                }
+                if (eligible.length > 0) {
+                    var randIdx = Math.floor(Math.random() * eligible.length);
+                    var randSong = eligible[randIdx];
+                    root.playSong(randSong.videoId, randSong.title, randSong.artist, randSong.duration || 210, root.playbackOrigin);
+                    return;
+                }
+            }
+            root.stopPlayback();
+            return;
+        }
+
+        // 3. LIKED LIST AUTOPLAY
         if (songListModel.count === 0) return;
         var curIdx = -1;
-        for (var i = 0; i < songListModel.count; i++) {
-            if (songListModel.get(i).videoId === root.currentVideoId) {
-                curIdx = i;
+        for (var k = 0; k < songListModel.count; k++) {
+            if (songListModel.get(k).videoId === root.currentVideoId) {
+                curIdx = k;
                 break;
             }
         }
         var nextIdx = curIdx + 1;
         if (nextIdx < songListModel.count) {
             var nextSong = songListModel.get(nextIdx);
-            root.playSong(nextSong.videoId, nextSong.title, nextSong.artist, nextSong.duration || 210);
+            root.playSong(nextSong.videoId, nextSong.title, nextSong.artist, nextSong.duration || 210, root.playbackOrigin);
         } else {
-            // Reached end of playlist/search list -> loop or stop
             if (typeof settingsBackend !== "undefined" && settingsBackend && settingsBackend.get_value("music_loop", "false") === "true") {
                 var firstSong = songListModel.get(0);
-                root.playSong(firstSong.videoId, firstSong.title, firstSong.artist, firstSong.duration || 210);
+                root.playSong(firstSong.videoId, firstSong.title, firstSong.artist, firstSong.duration || 210, root.playbackOrigin);
             } else {
                 root.stopPlayback();
             }
@@ -1298,6 +2136,35 @@ Rectangle {
     }
 
     function playPrevSong() {
+        if (root.playbackOrigin === "playlist" && playlistTracksModel.count > 0) {
+            var curPlIdx = -1;
+            for (var p = 0; p < playlistTracksModel.count; p++) {
+                if (playlistTracksModel.get(p).videoId === root.currentVideoId) {
+                    curPlIdx = p;
+                    break;
+                }
+            }
+            var prevPlIdx = curPlIdx - 1;
+            if (prevPlIdx >= 0) {
+                var plSong = playlistTracksModel.get(prevPlIdx);
+                root.playSong(plSong.videoId, plSong.title, plSong.artist, plSong.duration || 210, "playlist");
+            } else {
+                var lastPl = playlistTracksModel.get(playlistTracksModel.count - 1);
+                root.playSong(lastPl.videoId, lastPl.title, lastPl.artist, lastPl.duration || 210, "playlist");
+            }
+            return;
+        }
+
+        // Check history
+        if (root.songHistory.length > 1) {
+            root.songHistory.pop(); // current
+            var prevItem = root.songHistory.pop(); // previous
+            if (prevItem && prevItem.videoId) {
+                root.playSong(prevItem.videoId, prevItem.title, prevItem.artist, prevItem.duration, prevItem.origin || root.playbackOrigin);
+                return;
+            }
+        }
+
         if (songListModel.count === 0) return;
         var curIdx = -1;
         for (var i = 0; i < songListModel.count; i++) {
@@ -1309,10 +2176,10 @@ Rectangle {
         var prevIdx = curIdx - 1;
         if (prevIdx >= 0) {
             var prevSong = songListModel.get(prevIdx);
-            root.playSong(prevSong.videoId, prevSong.title, prevSong.artist, prevSong.duration || 210);
+            root.playSong(prevSong.videoId, prevSong.title, prevSong.artist, prevSong.duration || 210, root.playbackOrigin);
         } else {
             var lastSong = songListModel.get(songListModel.count - 1);
-            root.playSong(lastSong.videoId, lastSong.title, lastSong.artist, lastSong.duration || 210);
+            root.playSong(lastSong.videoId, lastSong.title, lastSong.artist, lastSong.duration || 210, root.playbackOrigin);
         }
     }
 }

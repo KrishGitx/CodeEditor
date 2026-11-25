@@ -17,6 +17,7 @@ DGX allows developers and power users to author rich, high-performance extension
    - [`ctx.ui` (UI Primitives & Views)](#ctxui)
    - [`ctx.settings` (Preferences Integration)](#ctxsettings)
    - [`ctx.shortcuts` (Global Keyboard Shortcuts)](#ctxshortcuts)
+   - [`ctx.mouse` (Mouse Wheel & Scroll Events)](#ctxmouse)
    - [`ctx.editor` (Live Workspace & Text Inspection)](#ctxeditor)
    - [`ctx.theme` (Theme Colors & Styling)](#ctxtheme)
    - [`ctx.audio` (Sound Effects & Beeps)](#ctxaudio)
@@ -221,6 +222,43 @@ def toggle_companion():
         widget.show()
 
 ctx.shortcuts.register("Ctrl+Alt+C", toggle_companion, "Toggle Screen Companion")
+```
+
+---
+
+### `ctx.mouse`
+
+Hook into mouse scroll/wheel and click events across DGX Studio. Perfect for building volume controllers, gesture navigators, zoom utilities, or interactive canvas tools.
+
+| Method | Return Type | Description |
+| :--- | :--- | :--- |
+| `ctx.mouse.on_scroll(callback)` | `MouseEngine` | Registers a listener for mouse scroll / wheel events. Callback receives `(x, y, dx, dy)` or `(dx, dy)` or `(dy)`. |
+| `ctx.mouse.on_click(callback)` | `MouseEngine` | Registers a listener for mouse clicks: `callback(x, y, button)` (`"left"`, `"right"`, `"middle"`). |
+| `ctx.mouse.get_position()` | `tuple[int, int]` | Returns current cursor screen coordinates `(x, y)`. |
+
+#### Scroll Direction Convention
+* **`dy > 0`**: Scrolled **UP** (e.g. increase volume, zoom in)
+* **`dy < 0`**: Scrolled **DOWN** (e.g. decrease volume, zoom out)
+
+#### Example: Mouse Scroll Volume Control Extension
+```python
+from ExtensionSDK import DGXExtensionContext
+
+def activate(ctx: DGXExtensionContext):
+    # Register mouse scroll listener
+    ctx.mouse.on_scroll(on_scroll)
+    ctx.notifications.show("Volume Extension", "Mouse scroll volume listener active!")
+
+def on_scroll(x, y, dx, dy):
+    curr_vol = ctx.audio.get_music_volume()
+    if dy > 0:
+        new_vol = min(100, curr_vol + 5)
+        ctx.audio.set_music_volume(new_vol)
+        print(f"Volume UP -> {new_vol}%")
+    elif dy < 0:
+        new_vol = max(0, curr_vol - 5)
+        ctx.audio.set_music_volume(new_vol)
+        print(f"Volume DOWN -> {new_vol}%")
 ```
 
 ---

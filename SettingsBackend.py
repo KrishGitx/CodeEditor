@@ -262,7 +262,7 @@ class SettingsBackend(QObject):
             { "slot": 7, "id": "find", "label": "Find", "icon": "search", "shortcut": "Ctrl+F", "custom": False, "action": "" }
         ]
         saved = self.settings.get("radial_menu_items")
-        if isinstance(saved, list) and len(saved) == 7:
+        if isinstance(saved, list) and len(saved) > 0:
             return saved
         return default_items
 
