@@ -12,7 +12,7 @@ def activate(ctx: DGXExtensionContext):
     nm = ctx.audio.get_music_volume()
     ctx.notifications.show("Volume Control", f"Volume Control extension activated! Current volume: {nm}%")
 
-    # Native ExtensionSDK mouse scroll hook (Works in-IDE and globally)
+    # Native ExtensionSDK mouse scroll hook (in-IDE by default; avoids global WH_MOUSE_LL lag)
     ctx.mouse.on_scroll(on_scroll)
     print("Volume Control extension: listening for mouse scroll...")
 

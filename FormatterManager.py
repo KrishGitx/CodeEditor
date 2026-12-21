@@ -33,7 +33,13 @@ class FormatterManager:
 
     def invalidate_cache(self):
         """Invalidates all cached formatter availability states."""
-        pass
+        try:
+            from ToolResolver import invalidate_tool_caches
+            invalidate_tool_caches()
+        except Exception:
+            pass
+        if self.extension_manager and hasattr(self.extension_manager, "invalidate_formatter_caches"):
+            self.extension_manager.invalidate_formatter_caches()
 
     def format_code(self, lang_id: str, file_path: str, source_code: str, tab_size: int = 4) -> Dict[str, Any]:
         """
@@ -157,7 +163,18 @@ class FormatterManager:
                         shell=is_win and tool_path.lower().endswith((".cmd", ".bat")),
                         creationflags=creationflags
                     )
-                    stdout, stderr = proc.communicate(input=source_code, timeout=6)
+                    try:
+                        stdout, stderr = proc.communicate(input=source_code, timeout=6)
+                    except subprocess.TimeoutExpired:
+                        try:
+                            proc.kill()
+                        except Exception:
+                            pass
+                        try:
+                            proc.communicate(timeout=2)
+                        except Exception:
+                            pass
+                        raise
                     if proc.returncode == 0 and stdout:
                         return {
                             "success": True,
@@ -269,64 +286,6 @@ class FormatterManager:
                 except Exception:
                     pass
 
-    def _format_csharp_builtin(self, source_code: str, tab_size: int = 4) -> str:
-        """
-        High-precision C# formatter following standard C# style conventions (Allman braces, clean indentation).
-        Preserves string literals, comments, and preprocessor directives.
-        """
-        indent_size = int(tab_size) if tab_size and int(tab_size) > 0 else 4
-        indent_str = " " * indent_size
-
-        lines = source_code.replace("\r\n", "\n").split("\n")
-        formatted_lines = []
-        indent_level = 0
-        in_multiline_comment = False
-
-        for raw_line in lines:
-            line = raw_line.strip()
-            if not line:
-                formatted_lines.append("")
-                continue
-
-            # Preprocessor directives stay unindented
-            if line.startswith("#"):
-                formatted_lines.append(line)
-                continue
-
-            if in_multiline_comment:
-                if "*/" in line:
-                    in_multiline_comment = False
-                formatted_lines.append(indent_str * indent_level + line)
-                continue
-
-            if line.startswith("/*"):
-                if "*/" not in line:
-                    in_multiline_comment = True
-                formatted_lines.append(indent_str * indent_level + line)
-                continue
-
-            if line.startswith("//"):
-                formatted_lines.append(indent_str * indent_level + line)
-                continue
-
-            # Check if line starts with closing brace(s)
-            leading_closes = 0
-            idx = 0
-            while idx < len(line) and line[idx] == '}':
-                leading_closes += 1
-                idx += 1
-
-            effective_indent = max(0, indent_level - leading_closes)
-
-            formatted_lines.append(indent_str * effective_indent + line)
-
-            # Update indent level for open/close braces
-            opens = line.count('{')
-            closes = line.count('}')
-            indent_level = max(0, indent_level + (opens - closes))
-
-        return "\n".join(formatted_lines)
-
     def _format_csharpier(self, source_code: str, tab_size: int, file_path: str = "") -> Dict[str, Any]:
         """
         Formats C# source code using CSharpier .NET global tool or .NET SDK engine.
@@ -339,27 +298,17 @@ class FormatterManager:
         )
 
         dotnet_bin = locate_executable("dotnet")
-        if not dotnet_bin and os.path.isfile(r"C:\Program Files\dotnet\dotnet.exe"):
-            dotnet_bin = r"C:\Program Files\dotnet\dotnet.exe"
 
         if not csharpier_bin:
+            # dotnet present but CSharpier not installed — tell user to install it
             if dotnet_bin:
-                effective_indent = int(tab_size) if tab_size and int(tab_size) > 0 else 4
-                formatted = self._format_csharp_builtin(source_code, effective_indent)
-                if formatted.strip() == source_code.strip():
-                    return {
-                        "success": True,
-                        "formatted": source_code,
-                        "message": "Document is already formatted",
-                        "available": True,
-                        "dependency": "dotnet"
-                    }
                 return {
-                    "success": True,
-                    "formatted": formatted,
-                    "message": f"C# formatted via .NET engine (indent: {effective_indent})",
-                    "available": True,
-                    "dependency": "dotnet"
+                    "success": False,
+                    "formatted": source_code,
+                    "message": "CSharpier is not installed. Run: dotnet tool install -g csharpier",
+                    "available": False,
+                    "dependency": "csharpier",
+                    "installCommand": "dotnet tool install -g csharpier"
                 }
 
             return {
@@ -381,7 +330,7 @@ class FormatterManager:
         temp_file = None
         try:
             temp_dir = tempfile.mkdtemp(prefix="csharpier_fmt_")
-            effective_indent = max(8, int(tab_size) * 2 if int(tab_size) <= 4 else int(tab_size)) if tab_size and int(tab_size) > 0 else 8
+            effective_indent = int(tab_size) if tab_size and int(tab_size) > 0 else 4
             cfg_file = os.path.join(temp_dir, ".csharpierrc.json")
             with open(cfg_file, "w", encoding="utf-8") as f:
                 json.dump({"indentSize": effective_indent}, f)
@@ -475,7 +424,7 @@ class FormatterManager:
                 "message": "No formatter installed for Java.",
                 "available": False,
                 "dependency": "google-java-format",
-                "installCommand": "npm install -g google-java-format"
+                "installCommand": "Download JAR from https://github.com/google/google-java-format/releases — or: brew install google-java-format (macOS)"
             }
 
         is_win = sys.platform.startswith("win")

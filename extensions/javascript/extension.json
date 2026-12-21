@@ -1,11 +1,19 @@
 {
   "id": "dgx.javascript",
   "name": "JavaScript & TypeScript Extension",
+  "icon": "code",
   "version": "1.0.0",
   "description": "JavaScript, TypeScript, HTML, CSS formatting with Prettier provider",
   "author": "DGX Studio",
   "languages": ["javascript", "typescript", "javascriptreact", "typescriptreact", "html", "css", "scss", "less", "yaml", "markdown"],
   "extensions": [".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".html", ".htm", ".css", ".scss", ".less", ".yaml", ".yml", ".md"],
+  "main": "main.py",
+  "lsp": {
+    "command": "LSPDaemon.py",
+    "args": ["--lang", "javascript"],
+    "transport": "stdio",
+    "languages": ["javascript", "typescript"]
+  },
   "formatter": {
     "supportedLanguages": ["javascript", "typescript", "javascriptreact", "typescriptreact", "html", "css", "scss", "less", "yaml", "markdown"],
     "provider": "prettier",
@@ -20,5 +28,21 @@
       "docsUrl": "https://prettier.io/docs/en/install.html",
       "instructions": "Install prettier globally via npm (or yarn / pnpm)."
     }
+  },
+  "diagnostics": {
+    "supportedExtensions": [".ts", ".tsx"],
+    "manifests": ["tsconfig.json"],
+    "command": "tsc",
+    "args": ["--noEmit", "--pretty", "false"],
+    "regex": "([^\\r\\n(]+)\\((\\d+),(\\d+)\\):\\s*(error|warning)\\s+(TS\\d+):\\s*(.+)",
+    "groups": {
+      "file": 1,
+      "line": 2,
+      "column": 3,
+      "severity": 4,
+      "code": 5,
+      "message": 6
+    },
+    "source": "TypeScript (tsc)"
   }
 }

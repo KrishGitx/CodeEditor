@@ -1,11 +1,19 @@
 {
   "id": "dgx.rust",
   "name": "Rust Language Extension",
+  "icon": "terminal",
   "version": "1.0.0",
   "description": "Rust language support and rustfmt provider",
   "author": "DGX Studio",
   "languages": ["rust"],
   "extensions": [".rs"],
+  "main": "main.py",
+  "lsp": {
+    "command": "rust-analyzer",
+    "args": [],
+    "transport": "stdio",
+    "languages": ["rust"]
+  },
   "formatter": {
     "supportedLanguages": ["rust"],
     "provider": "rustfmt",
@@ -20,5 +28,20 @@
       "docsUrl": "https://github.com/rust-lang/rustfmt",
       "instructions": "Add rustfmt component to your Rust toolchain via rustup."
     }
+  },
+  "diagnostics": {
+    "supportedExtensions": [".rs"],
+    "manifests": ["Cargo.toml"],
+    "command": "cargo",
+    "args": ["check", "--message-format=short"],
+    "regex": "([^\\r\\n:]+):(\\d+):(\\d+):\\s*(error|warning):\\s*(.+)",
+    "groups": {
+      "file": 1,
+      "line": 2,
+      "column": 3,
+      "severity": 4,
+      "message": 5
+    },
+    "source": "Rust (cargo)"
   }
 }

@@ -12,6 +12,9 @@ Rectangle {
     property bool isMaximized: false
     property var theme: (typeof appTheme !== "undefined" && appTheme) ? appTheme : null
     property int iconThemeVersion: 0
+    property bool isTabDragging: false
+    property real dragGhostX: 0
+    property string dragGhostTitle: ""
 
     Connections {
         target: typeof extensionManager !== "undefined" ? extensionManager : null
@@ -23,6 +26,7 @@ Rectangle {
 
     signal tabSelected(int index)
     signal tabClosed(int index)
+    signal tabMoved(int fromIndex, int toIndex)
     signal newTabRequested()
     signal splitEditorRequested()
     signal toggleMaximizeRequested()
@@ -36,6 +40,50 @@ Rectangle {
     height: 30
     color: theme ? theme.bgHeader : "#181818"
 
+    // Floating Tab Drag Indicator (hand holding file icon + title)
+    Rectangle {
+        id: tabDragGhost
+        visible: root.isTabDragging
+        x: Math.max(4, Math.min(root.width - width - 4, root.dragGhostX - width * 0.5))
+        y: 3
+        height: 24
+        width: ghostRow.implicitWidth + 16
+        radius: 5
+        z: 200
+        color: theme ? theme.bgPopup : "#252526"
+        border.color: theme ? theme.accent : "#38bdf8"
+        border.width: 1
+        opacity: 0.94
+
+        RowLayout {
+            id: ghostRow
+            anchors.centerIn: parent
+            spacing: 5
+
+            VectorIcon {
+                name: "hand"
+                size: 12
+                color: theme ? theme.accent : "#38bdf8"
+            }
+
+            VectorIcon {
+                name: "file"
+                size: 12
+                color: theme ? theme.textBright : "#ffffff"
+            }
+
+            Text {
+                text: root.dragGhostTitle
+                color: theme ? theme.textBright : "#ffffff"
+                font.pixelSize: 11
+                font.bold: true
+                font.family: theme ? theme.fontFamilyUi : "sans-serif"
+                elide: Text.ElideRight
+                maximumLineCount: 1
+            }
+        }
+    }
+
     // Single bottom border line with rounded ends
     Rectangle {
         anchors.bottom: parent.bottom
@@ -46,19 +94,32 @@ Rectangle {
         color: theme ? theme.borderSubtle : "#282828"
     }
 
-    ScrollView {
+    Flickable {
         id: tabScrollView
         anchors.left: parent.left
         anchors.right: actionsRow.left
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        ScrollBar.horizontal.policy: ScrollBar.AsNeeded
-        ScrollBar.vertical.policy: ScrollBar.AlwaysOff
         clip: true
+        interactive: false
+        boundsBehavior: Flickable.StopAtBounds
+        contentWidth: tabsRow.width
+        contentHeight: height
+
+        WheelHandler {
+            target: null
+            onWheel: function(event) {
+                if (tabScrollView.contentWidth <= tabScrollView.width) return;
+                var delta = event.angleDelta.y !== 0 ? event.angleDelta.y : event.angleDelta.x;
+                var maxX = Math.max(0, tabScrollView.contentWidth - tabScrollView.width);
+                tabScrollView.contentX = Math.max(0, Math.min(maxX, tabScrollView.contentX - (delta * 0.6)));
+                event.accepted = true;
+            }
+        }
 
         Row {
             id: tabsRow
-            height: parent.height
+            height: tabScrollView.height
             spacing: 1
 
             Repeater {
@@ -195,11 +256,49 @@ Rectangle {
                         id: tabMa
                         anchors.fill: parent
                         hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
+                        preventStealing: true
+                        cursorShape: isDraggingTab ? Qt.ClosedHandCursor : Qt.PointingHandCursor
                         acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
                         z: -1
+                        property real dragStartX: 0
+                        property bool isDraggingTab: false
+
+                        onPressed: function(mouse) {
+                            if (mouse.button === Qt.LeftButton) {
+                                dragStartX = mapToItem(tabsRow, mouse.x, 0).x;
+                                isDraggingTab = false;
+                            }
+                        }
+
+                        onPositionChanged: function(mouse) {
+                            if (pressed && (mouse.buttons & Qt.LeftButton) && root.tabModel && root.tabModel.count > 1) {
+                                var curX = mapToItem(tabsRow, mouse.x, 0).x;
+                                var dx = curX - dragStartX;
+                                if (!isDraggingTab && Math.abs(dx) > 10) {
+                                    isDraggingTab = true;
+                                    root.isTabDragging = true;
+                                    root.dragGhostTitle = model.title || "File";
+                                    root.tabSelected(index);
+                                }
+                                if (isDraggingTab) {
+                                    root.dragGhostX = mapToItem(root, mouse.x, 0).x;
+                                    if (dx > tabItem.width * 0.55 && index < root.tabModel.count - 1) {
+                                        root.tabMoved(index, index + 1);
+                                        dragStartX = curX;
+                                    } else if (dx < -tabItem.width * 0.55 && index > 0) {
+                                        root.tabMoved(index, index - 1);
+                                        dragStartX = curX;
+                                    }
+                                }
+                            }
+                        }
 
                         onClicked: function(mouse) {
+                            if (isDraggingTab) {
+                                isDraggingTab = false;
+                                root.isTabDragging = false;
+                                return;
+                            }
                             if (mouse.button === Qt.LeftButton) {
                                 root.tabSelected(index);
                             } else if (mouse.button === Qt.MiddleButton) {
@@ -208,6 +307,15 @@ Rectangle {
                                 var pt = tabMa.mapToItem(root, mouse.x, mouse.y);
                                 tabContextMenu.openAt(pt.x, pt.y, index, model.path || "", model.title || "", model.isDirty === true);
                             }
+                        }
+
+                        onReleased: {
+                            isDraggingTab = false;
+                            root.isTabDragging = false;
+                        }
+                        onCanceled: {
+                            isDraggingTab = false;
+                            root.isTabDragging = false;
                         }
                     }
                 }

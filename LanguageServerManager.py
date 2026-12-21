@@ -144,6 +144,9 @@ class SubprocessLSPWriter(QThread):
         while self.running:
             try:
                 data = self.queue.get(timeout=0.2)
+                if data is None:
+                    self.queue.task_done()
+                    break
                 if data and self.process and self.process.poll() is None:
                     self.process.stdin.write(data)
                     self.process.stdin.flush()
@@ -159,6 +162,10 @@ class SubprocessLSPWriter(QThread):
         try:
             if self.process and self.process.stdout:
                 self.process.stdout.close()
+        except Exception:
+            pass
+        try:
+            self.queue.put_nowait(None)
         except Exception:
             pass
 
@@ -201,56 +208,53 @@ class LanguageServerManager(QObject):
         super().__init__()
         self.workspace_path = workspace_path
         self.ide_pid = os.getpid()
-        self.active_language = "csharp"
+        self.active_language = ""  # Set lazily on first file open — no default language
         self.servers: Dict[str, ServerInstance] = {}
         self.activity_log: List[Dict[str, Any]] = []
         self.sync_requests: Dict[int, List[Any]] = {}
+        self._sync_lock = threading.Lock()
+        self._symbol_debounce_timers: Dict[str, threading.Timer] = {}
+        self._symbol_timer_lock = threading.Lock()
 
-        # Initialize default registered servers
-        self._register_default_servers()
+        # Servers are loaded from extension.json contributions via _load_servers_from_extensions()
+        # Called from main.py after ExtensionManager is ready.
+        pass
 
-        # Profiler Update Timer (Every 1.5 seconds)
+        # Profiler Update Timer (Every 3.0 seconds — reduced polling overhead: PERF-006)
         self.profiler_timer = QTimer(self)
-        self.profiler_timer.setInterval(1500)
+        self.profiler_timer.setInterval(3000)
         self.profiler_timer.timeout.connect(self._on_profiler_tick)
         self.profiler_timer.start()
 
-    def _register_default_servers(self):
-        self.servers["csharp"] = ServerInstance(
-            server_id="csharp",
-            name="Unity & C# Language Server",
-            language="csharp",
-            command="LSPDaemon.py --lang csharp",
-            transport="stdio"
+    def _load_servers_from_extensions(self, extension_manager) -> None:
+        """Reads LSP server definitions from extension.json contributions."""
+        exts = (
+            extension_manager.get_all_extensions()
+            if hasattr(extension_manager, "get_all_extensions")
+            else list(getattr(extension_manager, "_extensions", {}).values())
         )
-        self.servers["python"] = ServerInstance(
-            server_id="python",
-            name="Python Language Server",
-            language="python",
-            command="pylsp",
-            transport="stdio"
-        )
-        self.servers["rust"] = ServerInstance(
-            server_id="rust",
-            name="Rust Analyzer",
-            language="rust",
-            command="rust-analyzer",
-            transport="stdio"
-        )
-        self.servers["godot"] = ServerInstance(
-            server_id="godot",
-            name="Godot Engine LSP",
-            language="gdscript",
-            command="127.0.0.1:6005",
-            transport="tcp"
-        )
-        self.servers["javascript"] = ServerInstance(
-            server_id="javascript",
-            name="TypeScript & React Language Server",
-            language="javascript",
-            command="LSPDaemon.py --lang javascript",
-            transport="stdio"
-        )
+        for ext in exts:
+            lsp = getattr(ext, "lsp", None) or (ext.manifest.get("lsp") if hasattr(ext, "manifest") else None)
+            if not lsp:
+                continue
+            for lang in (lsp.get("languages") or getattr(ext, "languages", []) or []):
+                transport = lsp.get("transport", "stdio")
+                if transport == "tcp":
+                    port = lsp.get("defaultPort", 6005)
+                    command = f"{lsp.get('command', '127.0.0.1')}:{port}"
+                else:
+                    command = lsp.get("command", "")
+                    args = lsp.get("args", [])
+                    if args:
+                        command = command + " " + " ".join(args)
+                if lang not in self.servers:
+                    self.servers[lang] = ServerInstance(
+                        server_id=lang,
+                        name=f"{lang.title()} Language Server",
+                        language=lang,
+                        command=command,
+                        transport=transport
+                    )
 
     def set_workspace_path(self, path: str):
         self.workspace_path = path
@@ -267,6 +271,8 @@ class LanguageServerManager(QObject):
 
     @Slot(str)
     def start_server_for_language(self, language: str):
+        if not language or not language.strip():
+            return  # No language yet — do not start anything
         clean_lang = language.lower().strip()
         server = self.servers.get(clean_lang)
         if not server:
@@ -336,8 +342,39 @@ class LanguageServerManager(QObject):
                 "rootUri": root_uri,
                 "capabilities": {
                     "textDocument": {
-                        "completion": {"completionItem": {"snippetSupport": True}},
-                        "hover": True
+                        "synchronization": {
+                            "dynamicRegistration": False,
+                            "willSave": False,
+                            "didSave": True
+                        },
+                        "completion": {
+                            "completionItem": {
+                                "snippetSupport": True,
+                                "documentationFormat": ["plaintext"],
+                                "deprecatedSupport": True,
+                                "insertReplaceSupport": True
+                            },
+                            "contextSupport": True
+                        },
+                        "hover": {
+                            "contentFormat": ["plaintext"]
+                        },
+                        "signatureHelp": {
+                            "signatureInformation": {
+                                "documentationFormat": ["plaintext"]
+                            }
+                        },
+                        "definition":          {"dynamicRegistration": False},
+                        "references":          {"dynamicRegistration": False},
+                        "documentHighlight":   {"dynamicRegistration": False},
+                        "documentSymbol":      {"dynamicRegistration": False},
+                        "formatting":          {"dynamicRegistration": False},
+                        "rename":              {"dynamicRegistration": False},
+                        "publishDiagnostics":  {"relatedInformation": False}
+                    },
+                    "workspace": {
+                        "applyEdit": False,
+                        "symbol":    {"dynamicRegistration": False}
                     }
                 }
             })
@@ -354,7 +391,8 @@ class LanguageServerManager(QObject):
             server.msg_id_counter += 1
             server.pending_requests[req_id] = time.time()
             if wait_event:
-                self.sync_requests[req_id] = [wait_event, None]
+                with self._sync_lock:
+                    self.sync_requests[req_id] = [wait_event, None]
             server.requests_sent += 1
 
             payload = {"jsonrpc": "2.0", "id": req_id, "method": method, "params": params}
@@ -398,8 +436,9 @@ class LanguageServerManager(QObject):
                 1
             )
 
-        if msg_id in self.sync_requests:
-            pair = self.sync_requests.pop(msg_id)
+        with self._sync_lock:
+            pair = self.sync_requests.pop(msg_id, None)
+        if pair is not None:
             pair[1] = msg.get("result")
             pair[0].set()
 
@@ -483,9 +522,25 @@ class LanguageServerManager(QObject):
                 "textDocument": {"uri": clean_uri, "version": version},
                 "contentChanges": [{"text": text}]
             })
-            self._send_request(server, "textDocument/documentSymbol", {
-                "textDocument": {"uri": clean_uri}
-            })
+            # Debounce documentSymbol requests so rapid edits don't double-parse in LSPDaemon
+            with self._symbol_timer_lock:
+                old_t = self._symbol_debounce_timers.pop(clean_uri, None)
+                if old_t is not None:
+                    try:
+                        old_t.cancel()
+                    except Exception:
+                        pass
+
+                def _send_sym():
+                    if server.status == "RUNNING":
+                        self._send_request(server, "textDocument/documentSymbol", {
+                            "textDocument": {"uri": clean_uri}
+                        })
+
+                t = threading.Timer(0.6, _send_sym)
+                t.daemon = True
+                self._symbol_debounce_timers[clean_uri] = t
+                t.start()
 
     def request_completion(self, file_path: str, language: str, line: int, char: int):
         clean_lang = (language or "").lower().strip()
@@ -514,7 +569,7 @@ class LanguageServerManager(QObject):
             return None
 
         if server.status != "RUNNING" or not server.process or server.process.poll() is not None:
-            self._spawn_server(server)
+            threading.Thread(target=self._spawn_server, args=(server,), daemon=True).start()
             return None
 
         clean_uri = Path(file_path).as_uri() if not file_path.startswith("file://") else file_path
@@ -529,11 +584,14 @@ class LanguageServerManager(QObject):
 
         if ev.wait(timeout_sec):
             raw_res = None
-            if req_id in self.sync_requests:
-                raw_res = self.sync_requests.pop(req_id)[1]
+            with self._sync_lock:
+                pair = self.sync_requests.pop(req_id, None)
+            if pair is not None:
+                raw_res = pair[1]
             return self._parse_lsp_hover(raw_res)
         else:
-            self.sync_requests.pop(req_id, None)
+            with self._sync_lock:
+                self.sync_requests.pop(req_id, None)
             return None
 
     def _parse_lsp_hover(self, result: Any) -> Optional[dict]:
@@ -629,6 +687,18 @@ class LanguageServerManager(QObject):
             self._stop_server_instance(server)
 
     def stop_all_servers(self):
+        try:
+            if hasattr(self, "profiler_timer") and self.profiler_timer:
+                self.profiler_timer.stop()
+        except Exception:
+            pass
+        with self._symbol_timer_lock:
+            for t in self._symbol_debounce_timers.values():
+                try:
+                    t.cancel()
+                except Exception:
+                    pass
+            self._symbol_debounce_timers.clear()
         for server in list(self.servers.values()):
             self._stop_server_instance(server)
 
@@ -637,20 +707,30 @@ class LanguageServerManager(QObject):
             server.writer_thread.stop()
             server.writer_thread.wait(300)
             server.writer_thread = None
+        proc = server.process
+        server.process = None
         if server.reader_thread:
             server.reader_thread.stop()
-            server.reader_thread.wait(300)
-            server.reader_thread = None
-        if server.process:
+        if proc:
+            for stream in (getattr(proc, "stdin", None), getattr(proc, "stdout", None), getattr(proc, "stderr", None)):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except Exception:
+                        pass
             try:
-                server.process.terminate()
-                server.process.kill()
+                proc.terminate()
+                proc.kill()
+                proc.wait(timeout=0.5)
             except Exception:
                 pass
-            server.process = None
+        if server.reader_thread:
+            server.reader_thread.wait(300)
+            server.reader_thread = None
         server.status = "STOPPED"
         server.pid = 0
         server.memory_mb = 0.0
+        server.pending_requests.clear()
         self._add_log(server.id, "info", f"{server.name} stopped.")
 
     @Slot(result=float)
@@ -665,8 +745,16 @@ class LanguageServerManager(QObject):
     def _on_profiler_tick(self):
         ide_ram = get_process_memory_mb(self.ide_pid)
         total_lsp_ram = 0.0
+        now = time.time()
 
         for server in self.servers.values():
+            if server.pending_requests:
+                stale_ids = [rid for rid, ts in list(server.pending_requests.items()) if now - ts > 30.0]
+                for rid in stale_ids:
+                    server.pending_requests.pop(rid, None)
+                    with self._sync_lock:
+                        self.sync_requests.pop(rid, None)
+
             if server.process and server.process.poll() is None:
                 mem = get_process_memory_mb(server.pid)
                 server.memory_mb = mem
@@ -678,12 +766,12 @@ class LanguageServerManager(QObject):
                 if server.status not in ("STOPPED", "ERROR"):
                     server.status = "STOPPED"
 
-        stats = self.get_profiler_stats()
+        stats = self._build_profiler_stats(ide_ram=ide_ram)
         self.profilerStatsUpdated.emit(stats)
 
-    @Slot(result="QVariantMap")
-    def get_profiler_stats(self) -> Dict[str, Any]:
-        ide_ram = get_process_memory_mb(self.ide_pid)
+    def _build_profiler_stats(self, ide_ram: Optional[float] = None) -> Dict[str, Any]:
+        if ide_ram is None:
+            ide_ram = get_process_memory_mb(self.ide_pid)
         total_lsp_ram = 0.0
         servers_list = []
 
@@ -723,6 +811,10 @@ class LanguageServerManager(QObject):
             "servers": servers_list,
             "recentLogs": self.activity_log[-8:]
         }
+
+    @Slot(result="QVariantMap")
+    def get_profiler_stats(self) -> Dict[str, Any]:
+        return self._build_profiler_stats()
 
     def _add_log(self, source: str, level: str, message: str):
         t_str = time.strftime("%H:%M:%S")

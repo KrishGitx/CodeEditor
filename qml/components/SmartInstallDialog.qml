@@ -569,7 +569,7 @@ Rectangle {
 
                         BusyIndicator {
                             Layout.alignment: Qt.AlignHCenter
-                            running: root.dialogState === "analyzing"
+                            running: root.visible && !root.isBackgrounded && root.dialogState === "analyzing"
                             width: 36
                             height: 36
                         }
@@ -1589,7 +1589,7 @@ Rectangle {
 
                         BusyIndicator {
                             Layout.alignment: Qt.AlignHCenter
-                            running: root.dialogState === "retrying"
+                            running: root.visible && !root.isBackgrounded && root.dialogState === "retrying"
                             width: 36
                             height: 36
                         }
@@ -1809,7 +1809,7 @@ Rectangle {
 
                                 // Indeterminate animation when no exact % is reported
                                 NumberAnimation on x {
-                                    running: (root.isInstalling || root.dialogState === "installing" || root.dialogState === "executing") && root.downloadPercentage === 0
+                                    running: root.visible && !root.isBackgrounded && (root.isInstalling || root.dialogState === "installing" || root.dialogState === "executing") && root.downloadPercentage === 0
                                     from: -progressBarFill.width
                                     to: progressBarFill.parent ? progressBarFill.parent.width : 300
                                     duration: 1200
@@ -2324,8 +2324,12 @@ Rectangle {
                                 root.statusMessage = "Executing option: " + answer;
                                 root.installLogs = "$ Selected: " + answer + "\n";
                                 if (typeof extensionManager !== "undefined" && extensionManager && root.recoverySessionId) {
-                                    extensionManager.submit_user_decision(root.recoverySessionId, answer, rKey);
-                                    extensionManager.execute_recovery_plan(root.recoverySessionId);
+                                    if (extensionManager.start_user_decision_and_execute) {
+                                        extensionManager.start_user_decision_and_execute(root.recoverySessionId, answer, rKey);
+                                    } else {
+                                        extensionManager.submit_user_decision(root.recoverySessionId, answer, rKey);
+                                        extensionManager.execute_recovery_plan(root.recoverySessionId);
+                                    }
                                 }
                                 return;
                             }
@@ -2334,7 +2338,11 @@ Rectangle {
                                 root.isInstalling = true;
                                 root.setDialogState("installing");
                                 root.installLogs = "Starting execution...\n";
-                                extensionManager.execute_recovery_plan(root.recoverySessionId);
+                                if (extensionManager.start_recovery_plan_execution) {
+                                    extensionManager.start_recovery_plan_execution(root.recoverySessionId);
+                                } else {
+                                    extensionManager.execute_recovery_plan(root.recoverySessionId);
+                                }
                                 return;
                             }
 

@@ -26,32 +26,109 @@ Rectangle {
     readonly property real maxMinimapScrollY: Math.max(0, totalMinimapDocHeight - height)
     readonly property real currentMinimapScrollY: needsMinimapScroll ? (root.scrollRatio * maxMinimapScrollY) : 0
 
-    // Per-tab cache mapping tab key -> { lines: [], totalLineCount: int }
+    // Per-tab LRU cache mapping tab key -> { lines: [], totalLineCount: int, textLen: int, textHash: int }
     property var tabCache: ({})
+    property var tabCacheOrder: []
+    readonly property int maxCachedTabs: 20
     property var currentLines: []
+    property bool _suppressTextChangeParse: false
+
+    function _fastTextHash(str) {
+        if (!str || typeof str !== "string") return 0;
+        var len = str.length;
+        var h = 2166136261 >>> 0;
+        var step = len > 8192 ? Math.max(1, Math.floor(len / 4096)) : 1;
+        for (var i = 0; i < len; i += step) {
+            h = ((h ^ str.charCodeAt(i)) * 16777619) >>> 0;
+        }
+        // Always mix tail characters so edits near EOF don't skip stride
+        var tailStart = Math.max(0, len - 64);
+        for (var j = tailStart; j < len; j++) {
+            h = ((h ^ str.charCodeAt(j)) * 16777619) >>> 0;
+        }
+        return h;
+    }
+
+    function _touchTabOrder(key) {
+        var idx = tabCacheOrder.indexOf(key);
+        if (idx !== -1) {
+            tabCacheOrder.splice(idx, 1);
+        }
+        tabCacheOrder.push(key);
+        while (tabCacheOrder.length > maxCachedTabs) {
+            var evicted = tabCacheOrder.shift();
+            if (evicted && evicted !== activeTabKey) {
+                delete tabCache[evicted];
+            }
+        }
+    }
+
+    function evictTab(tabKey) {
+        if (!tabKey) return;
+        delete tabCache[tabKey];
+        var idx = tabCacheOrder.indexOf(tabKey);
+        if (idx !== -1) {
+            tabCacheOrder.splice(idx, 1);
+        }
+        if (activeTabKey === tabKey) {
+            parseDebounceTimer.stop();
+            _suppressTextChangeParse = true;
+            documentText = "";
+            _suppressTextChangeParse = false;
+            currentLines = [];
+            totalLineCount = 1;
+            if (minimapCanvas.available) {
+                minimapCanvas.requestPaint();
+            }
+        }
+    }
 
     function setTabAndText(tabKey, text) {
         activeTabKey = tabKey || "default";
         var hasValidText = (text !== undefined && text !== null && typeof text === "string" && text.length > 0);
-        if (hasValidText) {
-            documentText = text;
-        }
+        var cached = tabCache[activeTabKey];
+        var textLen = hasValidText ? text.length : 0;
+        var textHash = hasValidText ? _fastTextHash(text) : 0;
 
-        // Only use cache if it actually contains populated lines
-        if (tabCache[activeTabKey] && tabCache[activeTabKey].lines && tabCache[activeTabKey].lines.length > 0) {
-            var cached = tabCache[activeTabKey];
+        if (cached && cached.lines && cached.lines.length > 0 &&
+            (!hasValidText || (cached.textLen === textLen && cached.textHash === textHash))) {
+            _touchTabOrder(activeTabKey);
+            parseDebounceTimer.stop();
+            if (hasValidText && documentText !== text) {
+                _suppressTextChangeParse = true;
+                documentText = text;
+                _suppressTextChangeParse = false;
+            }
             currentLines = cached.lines;
             if (cached.totalLineCount > 1) {
                 totalLineCount = cached.totalLineCount;
             }
-            minimapCanvas.requestPaint();
-        } else if (hasValidText) {
-            // Build cache immediately so the minimap code text appears with zero perceptible delay
-            rebuildCache();
+            if (minimapCanvas.available) {
+                minimapCanvas.requestPaint();
+            }
+            return;
+        }
+
+        if (hasValidText) {
+            parseDebounceTimer.stop();
+            _suppressTextChangeParse = true;
+            documentText = text;
+            _suppressTextChangeParse = false;
+            rebuildCache(textLen, textHash);
+        } else {
+            parseDebounceTimer.stop();
+            _suppressTextChangeParse = true;
+            documentText = "";
+            _suppressTextChangeParse = false;
+            currentLines = [];
+            totalLineCount = 1;
+            if (minimapCanvas.available) {
+                minimapCanvas.requestPaint();
+            }
         }
     }
 
-    function rebuildCache() {
+    function rebuildCache(preLen, preHash) {
         console.log("[Timing] Minimap generation start");
         var text = root.documentText;
         var key = root.activeTabKey || "default";
@@ -127,7 +204,15 @@ Rectangle {
         }
 
         currentLines = linesData;
-        tabCache[key] = { lines: linesData, totalLineCount: totalLineCount };
+        var tLen = (preLen !== undefined) ? preLen : text.length;
+        var tHash = (preHash !== undefined) ? preHash : _fastTextHash(text);
+        tabCache[key] = {
+            lines: linesData,
+            totalLineCount: totalLineCount,
+            textLen: tLen,
+            textHash: tHash
+        };
+        _touchTabOrder(key);
         if (minimapCanvas.available) {
             minimapCanvas.requestPaint();
         }
@@ -142,6 +227,7 @@ Rectangle {
     }
 
     onDocumentTextChanged: {
+        if (_suppressTextChangeParse) return;
         if (!currentLines || currentLines.length === 0) {
             root.rebuildCache();
         } else {
@@ -261,37 +347,67 @@ Rectangle {
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
 
+        property real _pendingRatio: -1.0
+        property real _lastEmittedRatio: -1.0
+
+        Timer {
+            id: dragScrollTimer
+            interval: 16
+            repeat: false
+            onTriggered: {
+                if (mapArea._pendingRatio >= 0.0) {
+                    var r = mapArea._pendingRatio;
+                    mapArea._pendingRatio = -1.0;
+                    if (Math.abs(r - mapArea._lastEmittedRatio) >= 0.0005) {
+                        mapArea._lastEmittedRatio = r;
+                        root.scrollRequested(r);
+                    }
+                }
+            }
+        }
+
         onPressed: function(mouse) {
             root.isDragging = true;
-            updateScroll(mouse.y);
+            updateScroll(mouse.y, true);
         }
 
         onPositionChanged: function(mouse) {
             if (pressed) {
                 root.isDragging = true;
-                updateScroll(mouse.y);
+                updateScroll(mouse.y, false);
             }
         }
 
         onReleased: function(mouse) {
+            dragScrollTimer.stop();
             root.isDragging = false;
-            updateScroll(mouse.y);
+            updateScroll(mouse.y, true);
             root.scrollFinished();
         }
 
         onCanceled: function() {
+            dragScrollTimer.stop();
             root.isDragging = false;
             root.scrollFinished();
         }
 
-        function updateScroll(mouseY) {
+        function updateScroll(mouseY, immediate) {
             var availH = root.height - viewportBox.height;
             if (availH <= 0) return;
 
             var halfBox = viewportBox.height / 2;
             var targetY = mouseY - halfBox;
             var ratio = Math.max(0.0, Math.min(1.0, targetY / availH));
-            root.scrollRequested(ratio);
+            if (immediate) {
+                _pendingRatio = -1.0;
+                _lastEmittedRatio = ratio;
+                root.scrollRequested(ratio);
+            } else {
+                _pendingRatio = ratio;
+                if (!dragScrollTimer.running) {
+                    dragScrollTimer.start();
+                }
+            }
         }
     }
 }

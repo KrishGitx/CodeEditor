@@ -140,7 +140,7 @@ Item {
         to: 360
         duration: 3600
         loops: Animation.Infinite
-        running: theme ? (theme.enableVinylAnimation && theme.enableAnimations) : true
+        running: root.visible && Qt.application.state === Qt.ApplicationActive && (theme ? (theme.enableVinylAnimation && theme.enableAnimations) : true)
         paused: !root.isPlaying
     }
 }

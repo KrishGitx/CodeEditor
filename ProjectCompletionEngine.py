@@ -1,8 +1,15 @@
 import os
 import re
 import threading
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Dict, List, Set, Any, Optional
+
+_WORD_TOKEN_RE = re.compile(r'[A-Z]+(?=[A-Z][a-z]|\d|$)|[A-Z]?[a-z]+|\d+')
+
+COMPLETION_MAX_FILES      = 600      # Override with SettingsBackend key "completion.maxFiles"
+COMPLETION_MAX_FILE_BYTES = 160_000  # Override with SettingsBackend key "completion.maxFileBytes"
 
 class ProjectCompletionEngine:
     """
@@ -44,23 +51,40 @@ class ProjectCompletionEngine:
         self.global_types: Dict[str, Dict[str, Any]] = {}
         self.global_functions: Dict[str, List[Dict[str, Any]]] = {}
         self.global_declarations: Dict[str, List[Dict[str, Any]]] = {}
+        self.file_declared_keys: Dict[str, Set[str]] = {}
         self.xml_doc_cache: Dict[str, Dict[str, Any]] = {}
+        self.xml_doc_overloads: Dict[str, List[Dict[str, Any]]] = {}
         self.indexed_xml_files: Set[str] = set()
         self.indexed_manifests: Set[str] = set()
         self.indexed_packages: Set[str] = set()
         self.indexed_namespaces: Set[str] = set()
+        self._in_flight_dep_scans: Set[str] = set()
+        self._queued_dep_scans: Set[str] = set()
         # Dynamic type members: type_name -> list of (member_name, kind)
         self.type_members: Dict[str, List[tuple]] = {}
+        self._workspace_type_members: Set[str] = set()
+        self._type_members_lower: Optional[Dict[str, str]] = None
+        self._global_types_lower: Optional[Dict[str, str]] = None
         # Dynamic type namespace mapping: type_name -> namespace (e.g. InputAction -> UnityEngine.InputSystem)
         self.type_namespaces: Dict[str, str] = {}
         # Dynamic dot accesses observed across files: obj -> set of members
         self.project_dot_accesses: Dict[str, Set[str]] = {}
+        self._dot_access_counts: Dict[str, Counter] = {}
+        self._word_tokens_cache: Dict[str, List[str]] = {}
+        self._executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="pce")
+        self._dependency_indexers: List[Any] = []
+        self._import_extractors: Dict[str, List[Any]] = {}
+        self._lang_fallbacks: Dict[str, List[str]] = {}
+        self._universal_methods: Dict[str, List[str]] = {}
+        self._lang_detectors: List[tuple] = []
+        self._file_parsers: Dict[str, Any] = {}
+        self._type_inheritance: Dict[str, Dict[str, List[str]]] = {}
+        self._base_type_extractors: Dict[str, Any] = {}
+        self.member_types: Dict[tuple, str] = {}
         self.is_indexing = False
 
-        # Pre-index project dependencies in background after startup settles (zero GIL contention during UI load)
-        t_scan = threading.Timer(2.5, self._initial_background_scan)
-        t_scan.daemon = True
-        t_scan.start()
+        # Workspace scan is now triggered externally via index_workspace() or set_recent_workspaces()
+        # Called from main.py after the workspace folder is opened — not on a blind timer.
 
         # DGX Internal Extension SDK subsystems (for DGX Studio extensions like VolumeControls)
         dgx_ctx_members = [
@@ -135,19 +159,170 @@ class ProjectCompletionEngine:
             target_map["SettingsEngine"] = settings_members
             target_map["settings"] = settings_members
 
+    def set_recent_workspaces(self, paths: list):
+        """Stores recent workspace paths without eagerly scanning un-opened projects at startup."""
+        self._recent_workspace_paths = [p for p in (paths or []) if p and os.path.isdir(p)]
+
     def _initial_background_scan(self):
         """Scans recent projects on launch in the background with zero UI freeze."""
         try:
-            import json
-            pod_settings = Path.home() / ".pod_studio" / "settings.json"
-            if pod_settings.exists():
-                d = json.loads(pod_settings.read_text(encoding="utf-8"))
-                for rp in d.get("recent_projects", []):
-                    rpath = rp.get("path")
-                    if rpath and os.path.isdir(rpath):
-                        self.discover_and_index_dependencies(rpath)
+            pass  # Workspace paths now injected via set_recent_workspaces()
         except Exception:
             pass
+
+    def register_dependency_indexer(self, fn) -> None:
+        """Called by extensions to register a workspace dependency indexer callback(root_dir, active_usings, engine)."""
+        if callable(fn) and fn not in self._dependency_indexers:
+            self._dependency_indexers.append(fn)
+
+    @staticmethod
+    def _normalize_lang(lang: str) -> str:
+        clean = (lang or "").lower().strip()
+        if not clean:
+            return "general"
+        if clean == "c#":
+            return "csharp"
+        from languages import EXT_TO_LANG as _ext_map
+        return _ext_map.get("." + clean.lstrip("."), clean)
+
+    def register_import_extractor(self, langs, fn) -> None:
+        """Called by language extensions to register an import/using extractor callback(doc_text) -> list[str]."""
+        if not callable(fn):
+            return
+        lang_list = [langs] if isinstance(langs, str) else list(langs or [])
+        with self.lock:
+            for lg in lang_list:
+                norm_lg = self._normalize_lang(str(lg))
+                if not norm_lg or norm_lg == "general":
+                    continue
+                bucket = self._import_extractors.setdefault(norm_lg, [])
+                if fn not in bucket:
+                    bucket.append(fn)
+
+    def register_language_fallback(self, lang: str, fallback_langs) -> None:
+        """Called by extensions so one language can inherit COMMON_TYPE_MEMBERS from related languages."""
+        norm_lg = self._normalize_lang(lang)
+        fb_list = [fallback_langs] if isinstance(fallback_langs, str) else list(fallback_langs or [])
+        with self.lock:
+            bucket = self._lang_fallbacks.setdefault(norm_lg, [])
+            for fb in fb_list:
+                norm_fb = self._normalize_lang(str(fb))
+                if norm_fb and norm_fb not in bucket:
+                    bucket.append(norm_fb)
+
+    def register_universal_methods(self, langs, methods) -> None:
+        """Called by extensions to register base object methods for a language."""
+        lang_list = [langs] if isinstance(langs, str) else list(langs or [])
+        m_list = [str(m) for m in (methods or []) if m]
+        with self.lock:
+            for lg in lang_list:
+                norm_lg = self._normalize_lang(str(lg))
+                bucket = self._universal_methods.setdefault(norm_lg, [])
+                for m in m_list:
+                    if m not in bucket:
+                        bucket.append(m)
+
+    def register_language_detector(self, lang: str, fn) -> None:
+        """Called by extensions to detect a language from document text when file extension is unknown."""
+        if not callable(fn):
+            return
+        norm_lg = self._normalize_lang(lang)
+        with self.lock:
+            pair = (norm_lg, fn)
+            if pair not in self._lang_detectors:
+                self._lang_detectors.append(pair)
+
+    def register_file_parser(self, exts, fn) -> None:
+        """Called by language extensions to register a file symbol parser(file_path, content, engine) -> dict."""
+        if not callable(fn):
+            return
+        ext_list = [exts] if isinstance(exts, str) else list(exts or [])
+        with self.lock:
+            for e in ext_list:
+                norm_e = ("." + str(e).lower().lstrip(".")) if e else ""
+                if norm_e:
+                    self._file_parsers[norm_e] = fn
+
+    def register_type_inheritance(self, lang: str, inheritance_map: Dict[str, List[str]]) -> None:
+        """Called by extensions to register base-type chains (e.g. MonoBehaviour -> [Behaviour, Component, Object])."""
+        norm_lg = self._normalize_lang(lang)
+        if not isinstance(inheritance_map, dict):
+            return
+        with self.lock:
+            bucket = self._type_inheritance.setdefault(norm_lg, {})
+            for child, parents in inheritance_map.items():
+                existing = bucket.setdefault(child, [])
+                for p in (parents or []):
+                    if p and p not in existing:
+                        existing.append(p)
+
+    def register_base_type_extractor(self, langs, fn) -> None:
+        """Called by language extensions to register a base-type extractor(doc_text) -> list[str]."""
+        if not callable(fn):
+            return
+        lang_list = [langs] if isinstance(langs, str) else list(langs or [])
+        with self.lock:
+            for lg in lang_list:
+                norm_lg = self._normalize_lang(str(lg))
+                if norm_lg and norm_lg != "general":
+                    self._base_type_extractors[norm_lg] = fn
+
+    def _set_preferred_namespace(self, type_name: str, ns: str) -> None:
+        """Stores the cleanest/shallowest namespace for a type so sub-namespaces like .LowLevel don't overwrite main ones."""
+        if not type_name or not ns:
+            return
+        old_ns = self.type_namespaces.get(type_name, "")
+        if not old_ns:
+            self.type_namespaces[type_name] = ns
+            return
+        def _ns_rank(n: str):
+            nl = n.lower()
+            penalty = 1 if any(p in nl for p in (".lowlevel", ".internal", ".experimental", ".tests", ".editor")) else 0
+            return (penalty, n.count("."), len(n))
+        if _ns_rank(ns) < _ns_rank(old_ns):
+            self.type_namespaces[type_name] = ns
+
+    def register_namespace_types(self, namespace: str, types_list, language: str = "general") -> None:
+        """Called by extensions to register known types belonging to a namespace for auto-import."""
+        if not namespace or not types_list:
+            return
+        norm_lg = self._normalize_lang(language)
+        with self.lock:
+            for t in types_list:
+                if t:
+                    self.global_types.setdefault(t, {"file": "", "language": norm_lg})
+                    self.type_namespaces.setdefault(t, namespace)
+
+    def _extract_doc_imports(self, lang: str, raw_lang: str, current_doc: str) -> List[str]:
+        """Runs extension-registered import extractors for the active language."""
+        if not current_doc:
+            return []
+        extractors = list(self._import_extractors.get(lang, []))
+        if not extractors and raw_lang and raw_lang in self._import_extractors:
+            extractors = list(self._import_extractors.get(raw_lang, []))
+        seen_imps = set()
+        imports: List[str] = []
+        for fn in extractors:
+            try:
+                for item in (fn(current_doc) or []):
+                    val = str(item).strip()
+                    key = val.lower()
+                    if val and key not in seen_imps:
+                        seen_imps.add(key)
+                        imports.append(val)
+            except Exception:
+                pass
+        return imports
+
+    def register_exclusions(self, dirs: list) -> None:
+        """Called by ExtensionManager. Extensions contribute additional ignored directories."""
+        for d in (dirs or []):
+            self.IGNORED_DIRS.add(str(d).lower())
+
+    def register_index_extensions(self, exts: list) -> None:
+        """Called by ExtensionManager. Extensions contribute additional file extensions to index."""
+        for e in (exts or []):
+            self.SUPPORTED_EXTS.add(e.lower() if e.startswith(".") else "." + e.lower())
 
     def register_extension_types(self, ext_id: str, lang: str, types_dict: Dict[str, Any]):
         """
@@ -155,12 +330,7 @@ class ProjectCompletionEngine:
         """
         if not types_dict or not isinstance(types_dict, dict):
             return
-        clean_lang = (lang or "").lower().strip()
-        lang_map = {
-            "js": "javascript", "jsx": "javascriptreact", "ts": "typescript", "tsx": "typescriptreact",
-            "cs": "csharp", "gd": "gdscript", "py": "python", "rs": "rust"
-        }
-        clean_lang = lang_map.get(clean_lang, clean_lang)
+        clean_lang = self._normalize_lang(lang)
 
         with self.lock:
             if clean_lang not in self.COMMON_TYPE_MEMBERS:
@@ -179,12 +349,65 @@ class ProjectCompletionEngine:
                 self.COMMON_TYPE_MEMBERS[clean_lang][type_name] = mem_tuples
                 self.type_members[type_name] = mem_tuples
 
+    def _clear_workspace_caches(self):
+        """Clears workspace-derived completion caches while keeping built-in/extension SDK symbols."""
+        self.file_symbols.clear()
+        self.global_functions.clear()
+        self.global_declarations.clear()
+        self.file_declared_keys.clear()
+        self.xml_doc_cache.clear()
+        self.xml_doc_overloads.clear()
+        self.indexed_xml_files.clear()
+        self.indexed_manifests.clear()
+        self.indexed_packages.clear()
+        self.indexed_namespaces.clear()
+        self._in_flight_dep_scans.clear()
+        self._queued_dep_scans.clear()
+        self.project_dot_accesses.clear()
+        self._dot_access_counts.clear()
+        self._word_tokens_cache.clear()
+        self.member_types.clear()
+        self.type_namespaces.clear()
+        # Preserve built-in/extension types (file == "")
+        self.global_types = {k: v for k, v in self.global_types.items() if not v.get("file")}
+        for t_name in list(self._workspace_type_members):
+            self.type_members.pop(t_name, None)
+        self._workspace_type_members.clear()
+        self._type_members_lower = None
+        self._global_types_lower = None
+
+    def _get_type_members_lower(self) -> Dict[str, str]:
+        idx = self._type_members_lower
+        if idx is None:
+            idx = {}
+            for kt, mems in self.type_members.items():
+                kl = kt.lower()
+                if kl not in idx or (mems and not self.type_members.get(idx[kl])):
+                    idx[kl] = kt
+            self._type_members_lower = idx
+        return idx
+
+    def _get_global_types_lower(self) -> Dict[str, str]:
+        idx = self._global_types_lower
+        if idx is None:
+            idx = {}
+            for kt in self.global_types:
+                idx.setdefault(kt.lower(), kt)
+            self._global_types_lower = idx
+        return idx
+
     def index_workspace(self, folder_path: str):
         if not folder_path or not os.path.exists(folder_path):
             return
-        self.workspace_path = os.path.normpath(folder_path)
-        t = threading.Thread(target=self._index_worker, daemon=True)
-        t.start()
+        new_ws = os.path.normpath(folder_path)
+        with self.lock:
+            if self.is_indexing:
+                return
+            if self.workspace_path and os.path.normcase(os.path.abspath(self.workspace_path)) != os.path.normcase(os.path.abspath(new_ws)):
+                self._clear_workspace_caches()
+            self.is_indexing = True
+        self.workspace_path = new_ws
+        self._executor.submit(self._index_worker)
 
     def _index_worker(self):
         with self.lock:
@@ -201,18 +424,21 @@ class ProjectCompletionEngine:
                     ext = os.path.splitext(f)[1].lower()
                     if ext in self.SUPPORTED_EXTS:
                         files_to_index.append(os.path.join(root, f))
-                        if len(files_to_index) >= 600:
+                        if len(files_to_index) >= COMPLETION_MAX_FILES:
                             break
-                if len(files_to_index) >= 600:
+                if len(files_to_index) >= COMPLETION_MAX_FILES:
                     break
 
-            for fpath in files_to_index:
+            import time
+            for idx, fpath in enumerate(files_to_index):
                 try:
                     with open(fpath, "r", encoding="utf-8", errors="replace") as fh:
-                        content = fh.read(160000)
+                        content = fh.read(COMPLETION_MAX_FILE_BYTES)
                     self.parse_and_store_file(fpath, content)
                 except Exception:
                     pass
+                if idx % 5 == 4:
+                    time.sleep(0.002)
         finally:
             with self.lock:
                 self.is_indexing = False
@@ -229,11 +455,11 @@ class ProjectCompletionEngine:
         if not root_dir:
             return
 
-        # Find project root by walking upward if inside a subfolder (e.g. Assets/Scripts)
+        # Find project root by walking upward if inside a subfolder
         current_check = os.path.abspath(root_dir) if os.path.isdir(root_dir) else os.path.dirname(os.path.abspath(root_dir))
         found_project_root = ""
-        for _ in range(5):
-            if any(os.path.exists(os.path.join(current_check, marker)) for marker in ("Library", "Packages", "Assets", ".git", "Cargo.toml", "package.json")):
+        for _ in range(10):
+            if any(os.path.exists(os.path.join(current_check, marker)) for marker in (".git", "Cargo.toml", "package.json", "ProjectSettings")):
                 found_project_root = current_check
                 break
             parent = os.path.dirname(current_check)
@@ -242,64 +468,34 @@ class ProjectCompletionEngine:
             current_check = parent
 
         search_roots = [r for r in [found_project_root, root_dir, self.workspace_path] if r and os.path.isdir(r)]
-        # Also check recent projects if search_roots don't have PackageCache
-        if not any(os.path.isdir(os.path.join(sr, "Library", "PackageCache")) for sr in search_roots):
-            try:
-                import json
-                pod_settings = Path.home() / ".pod_studio" / "settings.json"
-                if pod_settings.exists():
-                    d = json.loads(pod_settings.read_text(encoding="utf-8"))
-                    for rp in d.get("recent_projects", []):
-                        rpath = rp.get("path")
-                        if rpath and os.path.isdir(rpath) and rpath not in search_roots:
-                            search_roots.append(rpath)
-            except Exception:
-                pass
 
         for target_root in search_roots:
             norm_root = os.path.normcase(os.path.abspath(target_root))
-            # Avoid re-scanning unless there are genuinely unindexed namespaces
-            if active_usings:
-                unindexed_us = [u for u in active_usings if u.lower() not in self.indexed_namespaces]
-                if not unindexed_us and norm_root in self.indexed_manifests:
+            # Avoid re-scanning or racing concurrent scans on the same workspace root
+            with self.lock:
+                if norm_root in self._in_flight_dep_scans:
                     continue
-                self.indexed_namespaces.update(u.lower() for u in active_usings)
-            elif norm_root in self.indexed_manifests:
-                continue
-            self.indexed_manifests.add(norm_root)
+                if active_usings:
+                    unindexed_us = [u for u in active_usings if u.lower() not in self.indexed_namespaces]
+                    if not unindexed_us and norm_root in self.indexed_manifests:
+                        continue
+                    self.indexed_namespaces.update(u.lower() for u in active_usings)
+                elif norm_root in self.indexed_manifests:
+                    continue
+                self.indexed_manifests.add(norm_root)
+                self._in_flight_dep_scans.add(norm_root)
 
             try:
-                # 1. Unity PackageCache / Packages indexing
-                pkg_cache = os.path.join(target_root, "Library", "PackageCache")
-                if os.path.isdir(pkg_cache):
-                    for item in os.listdir(pkg_cache):
-                        item_lower = item.lower()
-                        should_index_pkg = True
-                        if active_usings:
-                            using_tokens = []
-                            for u in active_usings:
-                                using_tokens.extend([tok for tok in re.split(r'[^a-zA-Z0-9]+', u.lower()) if len(tok) >= 3])
-                            should_index_pkg = any(tok in item_lower for tok in using_tokens)
+                # 1. Run extension-contributed dependency indexers (e.g. Unity, etc.)
+                for idx_fn in list(self._dependency_indexers):
+                    try:
+                        idx_fn(target_root, active_usings, self)
+                    except Exception:
+                        pass
 
-                        pkg_dir = os.path.join(pkg_cache, item)
-                        pkg_key = f"{norm_root}_{item}"
-                        if should_index_pkg and pkg_key not in self.indexed_packages:
-                            self.indexed_packages.add(pkg_key)
-                            for c_root, c_dirs, c_files in os.walk(pkg_dir):
-                                c_dirs[:] = [d for d in c_dirs if not d.endswith("~") and d not in ("Tests", "Documentation", "Samples", "Editor")]
-                                for f in c_files:
-                                    if f.endswith(".cs"):
-                                        f_path = os.path.join(c_root, f)
-                                        try:
-                                            with open(f_path, "r", encoding="utf-8", errors="replace") as fh:
-                                                content = fh.read(160000)
-                                            self.parse_and_store_file(f_path, content)
-                                        except Exception:
-                                            pass
-
-                # 2. Check up to 3 levels deep from target_root for project manifests
+                # 2. Check up to 3 levels deep from target_root for generic project manifests
                 for current_root, dirs, files in os.walk(target_root):
-                    dirs[:] = [d for d in dirs if d.lower() not in self.IGNORED_DIRS and not d.startswith(".") and d.lower() != "library"]
+                    dirs[:] = [d for d in dirs if d.lower() not in self.IGNORED_DIRS and not d.startswith(".")]
                     rel_depth = len(Path(current_root).relative_to(target_root).parts)
                     if rel_depth > 4:
                         dirs.clear()
@@ -309,7 +505,7 @@ class ProjectCompletionEngine:
                         f_lower = f.lower()
                         f_path = os.path.join(current_root, f)
 
-                        # A. C# / .NET / Unity / Godot C# (.csproj & XML documentation)
+                        # Generic .csproj / .xml documentation
                         if f_lower.endswith(".csproj"):
                             self._parse_csproj_references(f_path)
                         elif f_lower.endswith(".xml") and not f_lower.endswith(".csproj.xml"):
@@ -317,61 +513,45 @@ class ProjectCompletionEngine:
                             if os.path.isfile(dll_candidate) or "ScriptAssemblies" in f_path or "mono" in f_path.lower():
                                 self._index_xml_file(f_path)
 
-                        # B. Node / TypeScript / React / Next.js / Astro (.d.ts declarations)
-                        elif f_lower.endswith(".d.ts"):
-                            self._index_dts_file(f_path)
-
-                        # C. Rust Cargo.toml
-                        elif f_lower == "cargo.toml":
-                            self._index_cargo_manifest(f_path)
-
-                        # D. Godot project.godot
-                        elif f_lower == "project.godot":
-                            self._index_godot_manifest(f_path)
-
-                        # E. Unreal Engine .uproject
-                        elif f_lower.endswith(".uproject"):
-                            self._index_unreal_project(current_root)
-
-                # Check well-known Unity assembly folders if present in project
-                unity_asm_dirs = [
-                    os.path.join(target_root, "Library", "ScriptAssemblies"),
-                    os.path.join(target_root, "Temp", "Bin", "Debug")
-                ]
-                for udir in unity_asm_dirs:
-                    if os.path.isdir(udir):
-                        for xml_f in os.listdir(udir):
-                            if xml_f.endswith(".xml"):
-                                self._index_xml_file(os.path.join(udir, xml_f))
-
             except Exception:
                 pass
+            finally:
+                with self.lock:
+                    self._in_flight_dep_scans.discard(norm_root)
 
     def _parse_csproj_references(self, csproj_path: str):
         try:
             import xml.etree.ElementTree as ET
             tree = ET.parse(csproj_path)
             root = tree.getroot()
-            for hint in root.findall(".//HintPath"):
-                dll_path = (hint.text or "").strip()
-                if dll_path:
-                    # If relative path, resolve against csproj directory
-                    if not os.path.isabs(dll_path):
-                        dll_path = os.path.normpath(os.path.join(os.path.dirname(csproj_path), dll_path))
-                    xml_cand = os.path.splitext(dll_path)[0] + ".xml"
-                    if os.path.isfile(xml_cand) and xml_cand not in self.indexed_xml_files:
-                        self._index_xml_file(xml_cand)
+            for elem in root.iter():
+                tag_name = elem.tag.split("}")[-1] if "}" in elem.tag else elem.tag
+                if tag_name == "HintPath":
+                    dll_path = (elem.text or "").strip()
+                    if dll_path:
+                        # If relative path, resolve against csproj directory
+                        if not os.path.isabs(dll_path):
+                            dll_path = os.path.normpath(os.path.join(os.path.dirname(csproj_path), dll_path))
+                        xml_cand = os.path.splitext(dll_path)[0] + ".xml"
+                        if os.path.isfile(xml_cand):
+                            norm_cand = os.path.normcase(os.path.abspath(xml_cand))
+                            with self.lock:
+                                already = norm_cand in self.indexed_xml_files
+                            if not already:
+                                self._index_xml_file(xml_cand)
         except Exception:
             pass
 
-    def _index_xml_file(self, xml_path: str):
+    def _index_xml_file(self, xml_path: str, language: str = "dotnet"):
         try:
             import xml.etree.ElementTree as ET
             norm_p = os.path.normcase(os.path.abspath(xml_path))
-            if norm_p in self.indexed_xml_files:
-                return
-            self.indexed_xml_files.add(norm_p)
+            with self.lock:
+                if norm_p in self.indexed_xml_files:
+                    return
+                self.indexed_xml_files.add(norm_p)
             tree = ET.parse(xml_path)
+            parsed_items = []
             for m in tree.getroot().findall(".//member"):
                 name = m.attrib.get("name", "")
                 if not name or len(name) < 3:
@@ -393,8 +573,14 @@ class ProjectCompletionEngine:
                 type_prefix = raw_sig.split("(")[0]
                 if "(" in raw_sig:
                     call_params = raw_sig.split("(")[1].rstrip(")")
-                    clean_params = ", ".join(call_params.split(","))
+                    raw_type_list = [p.strip() for p in call_params.split(",") if p.strip()]
+                    short_types = [p.split(".")[-1] for p in raw_type_list]
+                    clean_params = ", ".join(raw_type_list)
                     title = f"{type_prefix}({clean_params})"
+                    if param_list and len(param_list) == len(short_types):
+                        param_list = [f"{st} {pl}" for st, pl in zip(short_types, param_list)]
+                    elif not param_list and short_types:
+                        param_list = short_types
                 else:
                     title = type_prefix
 
@@ -402,28 +588,49 @@ class ProjectCompletionEngine:
                     "title": title,
                     "args": param_list,
                     "doc": summary or f"Documentation from {os.path.basename(xml_path)}",
-                    "kind": "method" if kind_code == "M" else ("class" if kind_code == "T" else "property")
+                    "kind": "method" if kind_code == "M" else ("class" if kind_code == "T" else "property"),
+                    "file": norm_p
                 }
+                parsed_items.append((kind_code, raw_sig, member_name, param_list, type_prefix, new_entry))
 
-                with self.lock:
+            with self.lock:
+                for kind_code, raw_sig, member_name, param_list, type_prefix, new_entry in parsed_items:
+                    title = new_entry["title"]
                     if member_name not in self.xml_doc_cache:
                         self.xml_doc_cache[member_name] = new_entry
+                    elif len(param_list) > len(self.xml_doc_cache[member_name].get("args", [])):
+                        self.xml_doc_cache[member_name] = new_entry
+
+                    self.xml_doc_overloads.setdefault(member_name, [])
+                    if not any(e.get("title") == title for e in self.xml_doc_overloads[member_name]):
+                        self.xml_doc_overloads[member_name].append(new_entry)
+                    tp_parts = type_prefix.split(".")
+                    if len(tp_parts) >= 2:
+                        qual_key = f"{tp_parts[-2].split('`')[0]}.{member_name}"
+                        self.xml_doc_overloads.setdefault(qual_key, [])
+                        if not any(e.get("title") == title for e in self.xml_doc_overloads[qual_key]):
+                            self.xml_doc_overloads[qual_key].append(new_entry)
 
                     # Register dynamic types and type members for autocompletion & syntax highlighting
                     if kind_code == "T":
                         type_name = member_name
-                        self.global_types[type_name] = {"file": xml_path, "language": "csharp"}
-                        if type_name not in self.global_declarations:
-                            self.global_declarations[type_name] = []
-                        self.global_declarations[type_name].append(new_entry)
+                        if len(type_name) < 2:
+                            continue
+                        self.global_types[type_name] = {"file": xml_path, "language": language}
+                        self._global_types_lower = None
+                        decls = self.global_declarations.setdefault(type_name, [])
+                        if not any(d.get("file") == norm_p and d.get("title") == title for d in decls):
+                            decls.append(new_entry)
                         if type_name not in self.type_members:
                             self.type_members[type_name] = []
+                            self._workspace_type_members.add(type_name)
+                            self._type_members_lower = None
                         # Store namespace from raw_sig: e.g. T:UnityEngine.InputSystem.InputAction
                         ns_parts = raw_sig.split(".")
                         if len(ns_parts) >= 2:
                             ns = ".".join(ns_parts[:-1])
                             if ns:
-                                self.type_namespaces[type_name] = ns
+                                self._set_preferred_namespace(type_name, ns)
                     else:
                         sig_without_params = raw_sig.split("(")[0]
                         parts = sig_without_params.split(".")
@@ -432,6 +639,8 @@ class ProjectCompletionEngine:
                             mem_kind = "method" if kind_code == "M" else "property"
                             if parent_type not in self.type_members:
                                 self.type_members[parent_type] = []
+                                self._workspace_type_members.add(parent_type)
+                                self._type_members_lower = None
                             existing = [x[0] for x in self.type_members[parent_type]]
                             if member_name not in existing:
                                 self.type_members[parent_type].append((member_name, mem_kind))
@@ -441,112 +650,15 @@ class ProjectCompletionEngine:
                                 if parent_ns and parent_type not in self.type_namespaces:
                                     self.type_namespaces[parent_type] = parent_ns
 
-                            if parent_type not in self.project_dot_accesses:
-                                self.project_dot_accesses[parent_type] = set()
-                            self.project_dot_accesses[parent_type].add(member_name)
+                            cnt = self._dot_access_counts.setdefault(parent_type, Counter())
+                            cnt[member_name] += 1
+                            self.project_dot_accesses.setdefault(parent_type, set()).add(member_name)
                             p_lower = parent_type.lower()
-                            if p_lower not in self.project_dot_accesses:
-                                self.project_dot_accesses[p_lower] = set()
-                            self.project_dot_accesses[p_lower].add(member_name)
+                            cnt_low = self._dot_access_counts.setdefault(p_lower, Counter())
+                            cnt_low[member_name] += 1
+                            self.project_dot_accesses.setdefault(p_lower, set()).add(member_name)
         except Exception:
             pass
-
-    def _index_dts_file(self, dts_path: str):
-        """Extracts interfaces, types, and functions from TypeScript declaration files."""
-        try:
-            with open(dts_path, "r", encoding="utf-8", errors="replace") as fh:
-                content = fh.read(60000)
-            base_name = os.path.basename(dts_path)
-
-            # Match: interface Name { prop: type; method(): type; }
-            for m in re.finditer(r'(?:export\s+)?interface\s+([A-Za-z0-9_]+)(?:<[^>]+>)?(?:\s+extends\s+[^{]+)?\s*\{([^}]*)\}', content):
-                if_name, if_body = m.group(1), m.group(2)
-                with self.lock:
-                    self.global_types[if_name] = {"file": dts_path, "language": "typescript"}
-                    if if_name not in self.type_members:
-                        self.type_members[if_name] = []
-                    for line in if_body.splitlines():
-                        line = line.strip()
-                        prop_m = re.match(r'([A-Za-z0-9_]+)\s*(\??\s*\(|:)', line)
-                        if prop_m:
-                            p_name = prop_m.group(1)
-                            p_kind = "method" if "(" in prop_m.group(2) else "property"
-                            if p_name not in [x[0] for x in self.type_members[if_name]]:
-                                self.type_members[if_name].append((p_name, p_kind))
-                            if if_name not in self.project_dot_accesses:
-                                self.project_dot_accesses[if_name] = set()
-                            self.project_dot_accesses[if_name].add(p_name)
-
-            # Match: declare function name(...) / export function name(...)
-            for m in re.finditer(r'(?:declare\s+|export\s+)?function\s+([A-Za-z0-9_]+)\s*\(([^)]*)\)', content):
-                fn_name, p_str = m.group(1), m.group(2)
-                with self.lock:
-                    clean_params = [p.strip() for p in p_str.split(',') if p.strip()]
-                    self.global_declarations[fn_name] = [{
-                        "title": f"function {fn_name}({p_str.strip()})",
-                        "args": clean_params,
-                        "doc": f"Declaration in {base_name}",
-                        "kind": "function"
-                    }]
-        except Exception:
-            pass
-
-    def _index_cargo_manifest(self, cargo_path: str):
-        """Indexes Rust crate dependencies from Cargo.toml."""
-        try:
-            with open(cargo_path, "r", encoding="utf-8", errors="replace") as fh:
-                content = fh.read(20000)
-            in_deps = False
-            for line in content.splitlines():
-                line = line.strip()
-                if line.startswith("[") and "dependencies" in line:
-                    in_deps = True
-                    continue
-                elif line.startswith("["):
-                    in_deps = False
-                if in_deps and "=" in line:
-                    crate_name = line.split("=")[0].strip()
-                    if crate_name and crate_name.isidentifier():
-                        with self.lock:
-                            self.global_types[crate_name] = {"file": cargo_path, "language": "rust"}
-        except Exception:
-            pass
-
-    def _index_godot_manifest(self, godot_path: str):
-        """Registers Godot project context and engine class baseline."""
-        godot_core_nodes = [
-            "Node", "Node2D", "Node3D", "CharacterBody2D", "CharacterBody3D",
-            "RigidBody2D", "RigidBody3D", "Area2D", "Area3D", "CollisionShape2D",
-            "Sprite2D", "Sprite3D", "Camera2D", "Camera3D", "AnimationPlayer",
-            "Control", "CanvasLayer", "Timer", "Vector2", "Vector3", "Transform2D", "Transform3D"
-        ]
-        godot_core_methods = [
-            ("get_node", "method"), ("add_child", "method"), ("remove_child", "method"),
-            ("queue_free", "method"), ("get_tree", "method"), ("move_and_slide", "method"),
-            ("is_on_floor", "method"), ("look_at", "method"), ("emit_signal", "method")
-        ]
-        with self.lock:
-            for node in godot_core_nodes:
-                self.global_types[node] = {"file": godot_path, "language": "gdscript"}
-                if node not in self.type_members:
-                    self.type_members[node] = list(godot_core_methods)
-
-    def _index_unreal_project(self, unreal_dir: str):
-        """Registers Unreal Engine context."""
-        ue_core_types = [
-            "AActor", "APawn", "ACharacter", "APlayerController", "UObject",
-            "USceneComponent", "UStaticMeshComponent", "FVector", "FRotator", "FTransform"
-        ]
-        ue_core_members = [
-            ("GetActorLocation", "method"), ("SetActorLocation", "method"),
-            ("GetActorRotation", "method"), ("SetActorRotation", "method"),
-            ("GetWorld", "method"), ("Destroy", "method")
-        ]
-        with self.lock:
-            for ue_t in ue_core_types:
-                self.global_types[ue_t] = {"file": unreal_dir, "language": "cpp"}
-                if ue_t not in self.type_members:
-                    self.type_members[ue_t] = list(ue_core_members)
 
     def parse_and_store_file(self, file_path: str, content: str):
         ext = os.path.splitext(file_path)[1].lower()
@@ -565,175 +677,24 @@ class ProjectCompletionEngine:
                 dot_accesses[obj] = set()
             dot_accesses[obj].add(mem)
 
-        # 2. Language-specific AST/Regex Extraction
-        if ext == ".rs":
-            # Rust structs, enums, traits
-            for s in re.findall(r'(?:pub(?:\(crate\))?\s+)?(?:struct|enum|trait)\s+([A-Za-z0-9_]+)', content):
-                types.add(s)
-                declarations[s] = {"title": f"struct {s}", "args": [], "doc": f"Rust declaration in {base_name}", "kind": "class"}
-            # Rust impl blocks: impl StructName { pub fn method(...) }
-            for impl_m in re.finditer(r'impl(?:\s+<[^>]+>)?\s+([A-Za-z0-9_]+)[^{]*\{([^}]*)\}', content):
-                struct_name, impl_body = impl_m.group(1), impl_m.group(2)
-                if struct_name not in local_type_members:
-                    local_type_members[struct_name] = []
-                for fn_m in re.finditer(r'(?:pub\s+)?fn\s+([A-Za-z0-9_]+)', impl_body):
-                    local_type_members[struct_name].append((fn_m.group(1), "method"))
-            # Rust functions
-            for m in re.finditer(r'(?m)(?:pub\s+)?fn\s+([A-Za-z0-9_]+)\s*\(([^)]*)\)(?:\s*->\s*([^{;]+))?', content):
-                fn_name, p_str, ret = m.group(1), m.group(2), m.group(3)
-                functions.add(fn_name)
-                clean_params = [p.strip() for p in p_str.split(',') if p.strip() and p.strip() not in ('&self', '&mut self', 'self')]
-                ret_str = f" -> {ret.strip()}" if ret else ""
-                declarations[fn_name] = {
-                    "title": f"fn {fn_name}({p_str.strip()}){ret_str}",
-                    "args": clean_params,
-                    "doc": f"Function defined in {base_name}",
-                    "kind": "function"
-                }
-            # Rust let bindings with explicit types
-            for var_name, var_type in re.findall(r'let\s+(?:mut\s+)?([a-zA-Z0-9_]+)\s*:\s*([A-Za-z0-9_]+)', content):
-                variables[var_name] = var_type
-
-        elif ext == ".gd":
-            # Godot GDScript class_name
-            for c in re.findall(r'class_name\s+([A-Za-z0-9_]+)', content):
-                types.add(c)
-                declarations[c] = {"title": f"class_name {c}", "args": [], "doc": f"GDScript class in {base_name}", "kind": "class"}
-                if c not in local_type_members:
-                    local_type_members[c] = []
-            for c in re.findall(r'class\s+([A-Za-z0-9_]+)\s*:', content):
-                types.add(c)
-            # GDScript functions
-            for m in re.finditer(r'(?m)^[ \t]*func\s+([A-Za-z0-9_]+)\s*\(([^)]*)\)(?:\s*->\s*([^:]+))?:', content):
-                fn_name, p_str, ret = m.group(1), m.group(2), m.group(3)
-                functions.add(fn_name)
-                clean_params = [p.strip() for p in p_str.split(',') if p.strip()]
-                ret_str = f" -> {ret.strip()}" if ret else ""
-                declarations[fn_name] = {
-                    "title": f"func {fn_name}({p_str.strip()}){ret_str}",
-                    "args": clean_params,
-                    "doc": f"GDScript function in {base_name}",
-                    "kind": "function"
-                }
-                for c in types:
-                    if c in local_type_members:
-                        local_type_members[c].append((fn_name, "method"))
-            # GDScript vars with explicit types
-            for var_name, var_type in re.findall(r'(?:@export\s+)?var\s+([a-zA-Z0-9_]+)\s*:\s*([A-Za-z0-9_]+)', content):
-                variables[var_name] = var_type
-
-        elif ext == ".cs":
-            # Extract namespace
-            ns_match = re.search(r'(?m)^[ \t]*namespace\s+([A-Za-z0-9_\.]+)', content)
-            file_ns = ns_match.group(1).strip() if ns_match else ""
-
-            # C# classes, structs, interfaces, records
-            for c in re.findall(r'(?:class|struct|interface|record)\s+([A-Za-z0-9_]+)', content):
-                if c not in ("if", "while", "for", "switch", "class", "struct", "interface", "record"):
-                    types.add(c)
-                    declarations[c] = {"title": f"class {c}", "args": [], "doc": f"Type declared in {base_name}", "kind": "class"}
-                    if file_ns:
-                        self.type_namespaces[c] = file_ns
-                    if c not in local_type_members:
-                        local_type_members[c] = []
-
-            # C# generic type arguments: <Type>
-            for gt in re.findall(r'<([A-Za-z0-9_]+)>', content):
-                if gt not in ("T", "U", "K", "V") and gt not in types:
-                    types.add(gt)
-
-            # C# public methods
-            for m in re.finditer(r'(?m)^[ \t]*public\s+(?:(?:unsafe|override|virtual|static|async|new|sealed)\s+)*[A-Za-z0-9_<>\[\]\?]+\s+([A-Za-z0-9_]+)\s*(?:<[^>]+>)?\s*\(([^;{}]*)\)\s*[{;]', content):
-                fn_name, p_str = m.group(1), m.group(2)
-                if fn_name not in ("if", "while", "for", "switch", "catch", "return", "throw", "new", "using", "else"):
-                    functions.add(fn_name)
-                    clean_params = [p.strip() for p in p_str.split(',') if p.strip()]
-                    declarations[fn_name] = {
-                        "title": f"{fn_name}({p_str.strip()})",
-                        "args": clean_params,
-                        "doc": f"Method defined in {base_name}",
-                        "kind": "method"
-                    }
-                    for c in types:
-                        if c in local_type_members:
-                            local_type_members[c].append((fn_name, "method"))
-
-            # C# public properties
-            for p in re.finditer(r'(?m)^[ \t]*public\s+(?:(?:unsafe|override|virtual|static|readonly|new)\s+)*[A-Za-z0-9_<>\[\]\?]+\s+([A-Za-z0-9_]+)\s*(?:=>|\{\s*(?:get|set))', content):
-                p_name = p.group(1)
-                if p_name not in ("if", "while", "for", "switch", "class"):
-                    for c in types:
-                        if c in local_type_members:
-                            local_type_members[c].append((p_name, "property"))
-
-            # Inferred method calls and generic invocations (e.g. GetComponent<Rigidbody>(), AddForce(), etc.)
-            for call_m in re.finditer(r'\b([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>\n]+>\s*)?\(', content):
-                callee = call_m.group(1)
-                if callee not in ("if", "while", "for", "switch", "catch", "return", "throw", "new", "sizeof", "typeof", "nameof"):
-                    functions.add(callee)
-
-            # C# field, variable, and property declarations: [optional modifier] Type name [= | ; | {]
-            for m in re.finditer(r'(?m)^[ \t]*(?:(?:public|private|protected|internal|static)\s+)?([A-Za-z0-9_<>\[\]]+)\s+([a-zA-Z0-9_]+)\s*(?:=|;|\{)', content):
-                var_type, var_name = m.group(1), m.group(2)
-                if var_type not in {"return", "new", "throw", "case", "if", "while", "for", "var", "else", "class", "namespace", "using", "void"}:
-                    variables[var_name] = var_type
-                    if var_type.isalnum() and var_type[0].isupper():
-                        types.add(var_type)
-
-        elif ext == ".py":
-            for c in re.findall(r'class\s+([A-Za-z0-9_]+)', content):
-                types.add(c)
-                declarations[c] = {"title": f"class {c}", "args": [], "doc": f"Class defined in {base_name}", "kind": "class"}
-            for m in re.finditer(r'(?m)^[ \t]*(?:async\s+)?def\s+([A-Za-z0-9_]+)\s*\(([^)]*)\)(?:\s*->\s*([^:]+))?:', content):
-                fn_name, p_str, ret = m.group(1), m.group(2), m.group(3)
-                functions.add(fn_name)
-                clean_params = [p.strip() for p in p_str.split(',') if p.strip() and p.strip() not in ('self', 'cls')]
-                ret_str = f" -> {ret.strip()}" if ret else ""
-                declarations[fn_name] = {
-                    "title": f"def {fn_name}({p_str.strip()}){ret_str}",
-                    "args": clean_params,
-                    "doc": f"Function defined in {base_name}",
-                    "kind": "function"
-                }
-            for var_name, var_type in re.findall(r'([a-zA-Z0-9_]+)\s*:\s*([A-Za-z0-9_]+)', content):
-                variables[var_name] = var_type
-
-        elif ext in {".ts", ".js", ".tsx", ".jsx", ".astro", ".vue"}:
-            for c in re.findall(r'(?:class|interface|type)\s+([A-Za-z0-9_]+)', content):
-                types.add(c)
-                declarations[c] = {"title": f"type {c}", "args": [], "doc": f"Type declared in {base_name}", "kind": "class"}
-            for m in re.finditer(r'(?m)^[ \t]*(?:(?:export(?:\s+default)?|public|private|protected|async|static)\s+)*(?:function\s+([A-Za-z0-9_]+)|([A-Za-z0-9_]+)\s*\(([^)]*)\))', content):
-                fn_name = m.group(1) or m.group(2)
-                p_str = m.group(3) or ""
-                if fn_name and fn_name not in {"if", "for", "while", "switch", "catch"}:
-                    functions.add(fn_name)
-                    clean_params = [p.strip() for p in p_str.split(',') if p.strip()]
-                    declarations[fn_name] = {
-                        "title": f"{fn_name}({p_str.strip()})",
-                        "args": clean_params,
-                        "doc": f"Function defined in {base_name}",
-                        "kind": "function"
-                    }
-            for var_name, var_type in re.findall(r'(?:const|let|var)\s+([a-zA-Z0-9_]+)\s*:\s*([A-Za-z0-9_]+)', content):
-                variables[var_name] = var_type
-
-        elif ext in {".cpp", ".c", ".h", ".hpp"}:
-            for c in re.findall(r'(?:class|struct)\s+([A-Za-z0-9_]+)', content):
-                types.add(c)
-                declarations[c] = {"title": f"class {c}", "args": [], "doc": f"Type declared in {base_name}", "kind": "class"}
-            for m in re.finditer(r'([A-Za-z0-9_:<>&*]+)\s+([A-Za-z0-9_]+)\s*\(([^;{}]*)\)\s*[{;]', content):
-                ret_t, fn_name, p_str = m.group(1), m.group(2), m.group(3)
-                if fn_name not in {"if", "for", "while", "switch"}:
-                    functions.add(fn_name)
-                    clean_params = [p.strip() for p in p_str.split(',') if p.strip()]
-                    declarations[fn_name] = {
-                        "title": f"{ret_t} {fn_name}({p_str.strip()})",
-                        "args": clean_params,
-                        "doc": f"Function declared in {base_name}",
-                        "kind": "function"
-                    }
+        # 2. Language-specific AST/Regex Extraction (delegated to registered language extensions)
+        parser_fn = self._file_parsers.get(ext)
+        if callable(parser_fn):
+            try:
+                parsed = parser_fn(file_path, content, self) or {}
+                types.update(parsed.get("types") or ())
+                functions.update(parsed.get("functions") or ())
+                variables.update(parsed.get("variables") or {})
+                declarations.update(parsed.get("declarations") or {})
+                for t_k, mem_list in (parsed.get("local_type_members") or {}).items():
+                    local_type_members.setdefault(t_k, []).extend(mem_list)
+            except Exception:
+                pass
 
         file_lang = self._detect_language(ext, content)
+        norm_path = os.path.normcase(os.path.abspath(file_path)) if file_path else ""
+        for decl in declarations.values():
+            decl["file"] = norm_path
 
         with self.lock:
             old_dot_accesses = self.file_symbols.get(file_path, {}).get("dot_accesses", {})
@@ -746,28 +707,63 @@ class ProjectCompletionEngine:
                 "declarations": declarations
             }
             for t in types:
-                self.global_types[t] = {"file": file_path, "language": file_lang}
-            for fn, decl in declarations.items():
-                if fn not in self.global_declarations:
-                    self.global_declarations[fn] = []
-                self.global_declarations[fn].append(decl)
+                if len(t) >= 2 and not (t[0].islower() and len(t) <= 3) and not re.match(r'^T\d+$', t):
+                    self.global_types[t] = {"file": file_path, "language": file_lang}
+                    self._global_types_lower = None
 
-            # Update project_dot_accesses cleanly, removing stale entries from previous parse of this file
-            affected_objs = set(old_dot_accesses.keys()) | set(dot_accesses.keys())
-            for obj in affected_objs:
-                rebuilt = set()
-                for f_data in self.file_symbols.values():
-                    f_dots = f_data.get("dot_accesses", {})
-                    if obj in f_dots:
-                        rebuilt.update(f_dots[obj])
-                if rebuilt:
-                    self.project_dot_accesses[obj] = rebuilt
-                elif obj in self.project_dot_accesses:
-                    del self.project_dot_accesses[obj]
+            # Prune prior declarations originating from this file before inserting updated ones
+            if norm_path:
+                old_keys = self.file_declared_keys.get(norm_path, set())
+                for old_fn in old_keys:
+                    existing_list = self.global_declarations.get(old_fn)
+                    if existing_list:
+                        kept = [d for d in existing_list if d.get("file") != norm_path]
+                        if kept:
+                            self.global_declarations[old_fn] = kept
+                        else:
+                            self.global_declarations.pop(old_fn, None)
+                self.file_declared_keys[norm_path] = set(declarations.keys())
+
+            for fn, decl in declarations.items():
+                self.global_declarations.setdefault(fn, []).append(decl)
+
+            # Incrementally update project_dot_accesses in O(file_dot_accesses) via reference counts
+            for obj, old_mems in old_dot_accesses.items():
+                cnt = self._dot_access_counts.get(obj)
+                if not cnt:
+                    continue
+                for mem in old_mems:
+                    if cnt[mem] <= 1:
+                        cnt.pop(mem, None)
+                    else:
+                        cnt[mem] -= 1
+                if cnt:
+                    self.project_dot_accesses[obj] = set(cnt.keys())
+                else:
+                    self._dot_access_counts.pop(obj, None)
+                    self.project_dot_accesses.pop(obj, None)
+
+            norm_low_fp = norm_path.lower()
+            is_external_pkg = ("packagecache" in norm_low_fp or "node_modules" in norm_low_fp)
+            if not is_external_pkg:
+                for obj, new_mems in dot_accesses.items():
+                    cnt = self._dot_access_counts.setdefault(obj, Counter())
+                    for mem in new_mems:
+                        cnt[mem] += 1
+                    self.project_dot_accesses[obj] = set(cnt.keys())
             for t_name, mems in local_type_members.items():
                 if t_name not in self.type_members:
-                    self.type_members[t_name] = []
-                self.type_members[t_name].extend(mems)
+                    self._workspace_type_members.add(t_name)
+                existing_mems = self.type_members.setdefault(t_name, [])
+                seen_mems = set(existing_mems)
+                added = False
+                for pair in mems:
+                    if pair not in seen_mems:
+                        seen_mems.add(pair)
+                        existing_mems.append(pair)
+                        added = True
+                if added:
+                    self._type_members_lower = None
 
     def get_completions(self, file_path: str, line: int, col: int, target_obj: str, prefix: str, current_doc: str = "", force_lang: str = "", on_update: Optional[Any] = None) -> List[Dict[str, Any]]:
         """
@@ -777,11 +773,7 @@ class ProjectCompletionEngine:
         ext = os.path.splitext(file_path)[1].lower() if file_path else ""
         detected = self._detect_language(ext, current_doc)
         raw_lang = (force_lang or detected or "general").lower().strip()
-        lang_alias = {
-            "cs": "csharp", "c#": "csharp", "py": "python", "rs": "rust",
-            "gd": "gdscript", "js": "javascript", "ts": "javascript", "tsx": "javascript", "jsx": "javascript"
-        }
-        lang = lang_alias.get(raw_lang, raw_lang)
+        lang = self._normalize_lang(raw_lang)
         prefix_lower = prefix.lower() if prefix else ""
         obj_lower = target_obj.lower() if target_obj else ""
 
@@ -790,71 +782,100 @@ class ProjectCompletionEngine:
 
         norm_cur_file = os.path.normcase(os.path.abspath(file_path)) if (file_path and os.path.isabs(file_path)) else os.path.normcase(file_path or "")
 
-        with self.lock:
-            # Extract imported namespaces in current document (e.g. using UnityEngine.InputSystem;)
-            doc_usings = [u.strip() for u in re.findall(r'using\s+([A-Za-z0-9_\.]+);?', current_doc)]
+        # Extract imports & target variable type OUTSIDE self.lock to avoid stalling background indexer (FRZ-003)
+        doc_usings = self._extract_doc_imports(lang, raw_lang, current_doc)
+        doc_usings_lower = {u.lower() for u in doc_usings}
+        segs = target_obj.split(".") if target_obj else []
+        last_seg = segs[-1] if segs else ""
+        base_seg = segs[0] if segs else ""
+        scanned_var_type = ""
+        if target_obj and current_doc and base_seg and base_seg in current_doc:
+            _non_type_keywords = {
+                "return", "new", "throw", "case", "if", "while", "for", "foreach", "var", "else",
+                "class", "struct", "interface", "record", "namespace", "using", "void",
+                "in", "is", "as", "out", "ref", "params", "await", "yield", "const", "readonly",
+                "static", "public", "private", "protected", "internal", "override", "virtual",
+                "abstract", "sealed", "async", "typeof", "sizeof", "nameof", "delete",
+                "let", "mut", "pub", "fn", "def", "import", "from", "elif", "except",
+            }
+            esc_base = re.escape(base_seg)
+            patterns = (
+                rf'(?:let\s+(?:mut\s+)?)?{esc_base}\s*:\s*([A-Za-z0-9_]+)',
+                rf'(?:@export\s+)?var\s+{esc_base}\s*:\s*([A-Za-z0-9_]+)',
+                rf'\bforeach\s*\(\s*([A-Za-z0-9_<>]+)\s+{esc_base}\s+in\b',
+                rf'(?:\[[^\]]*\]\s*)*(?:(?:public|private|protected|internal|static|readonly)\s+)*([A-Za-z0-9_<>]+)\s+{esc_base}\s*(?:=|;|,|\)|\{{)',
+                rf'([A-Za-z0-9_<>]+)\s+{esc_base}\s*(?:=|;|,|\)|\{{)',
+                rf'\bvar\s+{esc_base}\s*=\s*new\s+([A-Za-z0-9_]+)',
+                rf'\bvar\s+{esc_base}\s*=\s*([A-Z][A-Za-z0-9_]*)\s*(?:\.|;)',
+            )
+            for pat in patterns:
+                for m in re.finditer(pat, current_doc):
+                    cand_type = m.group(1).split("<")[0].strip()
+                    if cand_type and cand_type.lower() not in _non_type_keywords:
+                        scanned_var_type = cand_type
+                        break
+                if scanned_var_type:
+                    break
 
+        with self.lock:
             # Check if background indexing is needed for unindexed project/namespaces (ZERO UI freeze)
             project_dir = os.path.dirname(file_path) if file_path else self.workspace_path
             if project_dir and os.path.isdir(project_dir):
                 norm_p = os.path.normcase(os.path.abspath(project_dir))
                 unindexed_us = [u for u in doc_usings if u.lower() not in self.indexed_namespaces]
-                if norm_p not in self.indexed_manifests or unindexed_us:
-                    def _async_index_and_notify():
-                        self.discover_and_index_dependencies(project_dir, doc_usings)
-                        if on_update and callable(on_update):
-                            try:
-                                on_update()
-                            except Exception:
-                                pass
+                if (norm_p not in self.indexed_manifests and norm_p not in self._in_flight_dep_scans and norm_p not in self._queued_dep_scans) or unindexed_us:
+                    if unindexed_us:
+                        self.indexed_namespaces.update(u.lower() for u in unindexed_us)
+                    self._queued_dep_scans.add(norm_p)
+                    def _async_index_and_notify(target_p=project_dir, target_norm=norm_p, target_us=list(doc_usings)):
+                        try:
+                            self.discover_and_index_dependencies(target_p, target_us)
+                            if on_update and callable(on_update):
+                                try:
+                                    on_update()
+                                except Exception:
+                                    pass
+                        finally:
+                            with self.lock:
+                                self._queued_dep_scans.discard(target_norm)
 
-                    threading.Thread(
-                        target=_async_index_and_notify,
-                        daemon=True
-                    ).start()
+                    self._executor.submit(_async_index_and_notify)
 
             # Gather relevant language types
             lang_types = dict(self.COMMON_TYPE_MEMBERS.get("general", {}))
-            if lang in ("javascript", "typescript", "typescriptreact", "javascriptreact"):
-                lang_types.update(self.COMMON_TYPE_MEMBERS.get("javascript", {}))
-                lang_types.update(self.COMMON_TYPE_MEMBERS.get("typescript", {}))
+            for fb_lang in self._lang_fallbacks.get(lang, []):
+                lang_types.update(self.COMMON_TYPE_MEMBERS.get(fb_lang, {}))
             lang_types.update(self.COMMON_TYPE_MEMBERS.get(lang, {}))
+            lang_types_lower = {k.lower(): k for k in lang_types}
+            tm_lower = self._get_type_members_lower()
+            gt_lower = self._get_global_types_lower()
 
             # IF TARGET OBJECT ACCESS (e.g. Physics. or cam1. or player. or main. or ctx.keyboard.)
             if target_obj:
-                segs = target_obj.split(".")
-                last_seg = segs[-1]
-
                 # B. Multi-level chained dot resolution: walk through segments
-                effective_type = ""
-                # Check if base segment is a declared variable in active document or file
-                base_seg = segs[0]
-                if current_doc:
-                    patterns = [
-                        rf'(?:let\s+(?:mut\s+)?)?{re.escape(base_seg)}\s*:\s*([A-Za-z0-9_]+)',
-                        rf'(?:@export\s+)?var\s+{re.escape(base_seg)}\s*:\s*([A-Za-z0-9_]+)',
-                        rf'(?:\[[^\]]*\]\s*)*(?:(?:public|private|protected|internal|static|readonly)\s+)*([A-Za-z0-9_<>]+)\s+{re.escape(base_seg)}\s*(?:=|;|,|\)|\{{)',
-                        rf'([A-Za-z0-9_<>]+)\s+{re.escape(base_seg)}\s*(?:=|;|,|\)|\{{)',
-                        rf'var\s+{re.escape(base_seg)}\s*=\s*new\s+([A-Za-z0-9_]+)'
-                    ]
-                    for pat in patterns:
-                        m = re.search(pat, current_doc)
-                        if m:
-                            effective_type = m.group(1)
-                            break
+                effective_type = scanned_var_type
 
                 if not effective_type and file_path in self.file_symbols:
-                    effective_type = self.file_symbols[file_path]["variables"].get(base_seg, "")
+                    cand_fs = self.file_symbols[file_path]["variables"].get(base_seg, "")
+                    if cand_fs and cand_fs.lower() not in {"return", "in", "is", "as", "new", "var", "void"}:
+                        effective_type = cand_fs
 
                 if not effective_type:
-                    # Check if base segment is a type name itself
-                    if base_seg in self.type_members or base_seg in lang_types or base_seg in self.global_types:
+                    # O(1) lookup via lowercase indices (FRZ-003)
+                    if (base_seg in self.type_members and self.type_members[base_seg]) or (base_seg in lang_types and lang_types[base_seg]):
                         effective_type = base_seg
                     else:
-                        for kt in list(self.type_members.keys()) + list(lang_types.keys()):
-                            if kt.lower() == base_seg.lower():
-                                effective_type = kt
-                                break
+                        b_low = base_seg.lower()
+                        cand_tm = tm_lower.get(b_low, "")
+                        cand_lt = lang_types_lower.get(b_low, "")
+                        if cand_tm and self.type_members.get(cand_tm):
+                            effective_type = cand_tm
+                        elif cand_lt and lang_types.get(cand_lt):
+                            effective_type = cand_lt
+                        elif cand_tm or cand_lt:
+                            effective_type = cand_tm or cand_lt
+                        elif base_seg in self.global_types:
+                            effective_type = base_seg
 
                 # Validate namespace scope: if effective_type belongs to a library namespace,
                 # ensure that library namespace is imported in document using statements
@@ -874,62 +895,111 @@ class ProjectCompletionEngine:
                         is_scoped_out = True
 
                 # Walk each subsequent segment along the chain
+                # First check if segs[0] itself is a generic/typeof call (e.g. GetComponent<Panic>() or GetComponent(typeof(Panic)))
+                if not effective_type and segs:
+                    m_gen0 = re.match(r'^([A-Za-z_][A-Za-z0-9_]*)\s*<\s*([A-Za-z0-9_\.]+)\s*>\s*(?:\(.*\))?$', segs[0].strip())
+                    m_typeof0 = re.match(r'^[A-Za-z_][A-Za-z0-9_]*\s*\(\s*typeof\s*\(\s*([A-Za-z0-9_\.]+)\s*\)\s*\)$', segs[0].strip())
+                    if m_gen0:
+                        effective_type = m_gen0.group(2).split(".")[-1]
+                    elif m_typeof0:
+                        effective_type = m_typeof0.group(1).split(".")[-1]
+
                 curr_type = effective_type
+                inh_map_chain = self._type_inheritance.get(lang, {})
                 for seg in segs[1:]:
                     next_type = ""
-                    # 1. Singleton/instance property idiom on a type: T.current, T.instance, T.default, T.main -> returns T
-                    if seg.lower() in ("current", "instance", "default", "active", "main", "shared") and curr_type:
-                        next_type = curr_type
-                    # 2. Check if seg directly matches a known type case-insensitively (e.g. transform -> Transform)
+                    seg_clean = seg.strip()
+                    # 0. Generic method / typeof call in chain: e.g. GetComponent<Panic>() or GetComponent(typeof(Panic))
+                    m_gen = re.match(r'^([A-Za-z_][A-Za-z0-9_]*)\s*<\s*([A-Za-z0-9_\.]+)\s*>\s*(?:\(.*\))?$', seg_clean)
+                    if m_gen:
+                        next_type = m_gen.group(2).split(".")[-1]
                     if not next_type:
-                        for kt in list(self.type_members.keys()) + list(self.global_types.keys()) + list(lang_types.keys()):
-                            if kt.lower() == seg.lower():
-                                next_type = kt
+                        m_typeof = re.match(r'^[A-Za-z_][A-Za-z0-9_]*\s*\(\s*typeof\s*\(\s*([A-Za-z0-9_\.]+)\s*\)\s*\)$', seg_clean)
+                        if m_typeof:
+                            next_type = m_typeof.group(1).split(".")[-1]
+                    seg_ident = re.sub(r'(?:<[^<>]*>)?\s*\([^()]*\)$', '', seg_clean).strip()
+                    # 1. Singleton/instance property idiom on a type: T.current, T.instance, T.default, T.main -> returns T
+                    if not next_type and seg_ident.lower() in ("current", "instance", "default", "active", "main", "shared") and curr_type:
+                        next_type = curr_type
+                    # 2. Check recorded member return types along curr_type + its inheritance chain (e.g. Transform.position -> Vector3)
+                    if not next_type and curr_type:
+                        q_walk = [curr_type]
+                        seen_walk = set()
+                        while q_walk:
+                            wt = q_walk.pop(0)
+                            if not wt or wt in seen_walk:
+                                continue
+                            seen_walk.add(wt)
+                            mt = self.member_types.get((wt.lower(), seg_ident.lower()), "")
+                            if mt:
+                                next_type = mt
                                 break
-                    # 3. Check if member on curr_type matches a known type
+                            for p_wt in inh_map_chain.get(wt, []):
+                                if p_wt not in seen_walk:
+                                    q_walk.append(p_wt)
+                    # 3. O(1) case-insensitive type match (FRZ-003)
+                    if not next_type:
+                        sl = seg_ident.lower()
+                        next_type = tm_lower.get(sl) or gt_lower.get(sl) or lang_types_lower.get(sl) or ""
+                    # 4. Check if member on curr_type matches a known type
                     if not next_type and curr_type:
                         mems = self.type_members.get(curr_type) or lang_types.get(curr_type) or []
                         for m_name, m_kind in mems:
-                            if m_name.lower() == seg.lower():
-                                for kt in list(self.type_members.keys()) + list(self.global_types.keys()):
-                                    if kt.lower() == m_name.lower():
-                                        next_type = kt
-                                        break
+                            if m_name.lower() == seg_ident.lower():
+                                ml = m_name.lower()
+                                next_type = tm_lower.get(ml) or gt_lower.get(ml) or ""
                                 break
-                    curr_type = next_type or seg
+                    curr_type = next_type or seg_ident
 
-                # If curr_type resolved, pull all its members
+                # If curr_type resolved, pull all its members (plus inherited base-type members)
                 if curr_type:
-                    type_mems = self.type_members.get(curr_type) or lang_types.get(curr_type)
-                    if not type_mems:
-                        for kt in list(self.type_members.keys()) + list(lang_types.keys()):
-                            if kt.lower() == curr_type.lower():
+                    inh_map = self._type_inheritance.get(lang, {})
+                    visited_dot_types = set()
+                    queue_dot_types = [curr_type]
+                    while queue_dot_types:
+                        dt = queue_dot_types.pop(0)
+                        if not dt or dt in visited_dot_types:
+                            continue
+                        visited_dot_types.add(dt)
+                        for p_dt in inh_map.get(dt, []):
+                            if p_dt not in visited_dot_types:
+                                queue_dot_types.append(p_dt)
+                        type_mems = self.type_members.get(dt) or lang_types.get(dt)
+                        if not type_mems:
+                            dl = dt.lower()
+                            kt = tm_lower.get(dl) or lang_types_lower.get(dl)
+                            if kt:
                                 type_mems = self.type_members.get(kt) or lang_types.get(kt)
-                                break
-                    if type_mems:
-                        for mem_name, mem_kind in type_mems:
-                            self._add_match(results, seen, mem_name, mem_kind, prefix_lower, 90)
+                                for p_kt in inh_map.get(kt, []):
+                                    if p_kt not in visited_dot_types:
+                                        queue_dot_types.append(p_kt)
+                        if type_mems:
+                            base_p = 90 if dt == curr_type else 82
+                            for mem_name, mem_kind in type_mems:
+                                self._add_match(results, seen, mem_name, mem_kind, prefix_lower, base_p)
 
                 # C. Dynamic duck-typing fallback on last segment (only if not explicitly scoped out)
                 if not results and not is_scoped_out:
                     last_seg_mems = self.type_members.get(last_seg) or lang_types.get(last_seg)
                     if not last_seg_mems:
-                        for kt in list(self.type_members.keys()) + list(lang_types.keys()):
-                            if kt.lower() == last_seg.lower():
-                                last_seg_mems = self.type_members.get(kt) or lang_types.get(kt)
-                                break
+                        lsl = last_seg.lower()
+                        kt = tm_lower.get(lsl) or lang_types_lower.get(lsl)
+                        if kt:
+                            last_seg_mems = self.type_members.get(kt) or lang_types.get(kt)
                     if last_seg_mems:
                         for mem_name, mem_kind in last_seg_mems:
                             self._add_match(results, seen, mem_name, mem_kind, prefix_lower, 85)
 
-                # D. Duck-typing fallback from workspace/local dot accesses ONLY when type could not be resolved
-                if not results and not is_scoped_out:
+                # D. Duck-typing fallback from workspace/local dot accesses ONLY when base type could not be resolved
+                if not results and not is_scoped_out and not effective_type:
                     if target_obj in self.project_dot_accesses:
                         for mem in self.project_dot_accesses[target_obj]:
-                            self._add_match(results, seen, mem, "property", prefix_lower, 75)
+                            if len(mem) >= 2 or mem in ("x", "y", "z", "w"):
+                                self._add_match(results, seen, mem, "property", prefix_lower, 75)
                     if last_seg in self.project_dot_accesses:
                         for mem in self.project_dot_accesses[last_seg]:
-                            self._add_match(results, seen, mem, "property", prefix_lower, 72)
+                            if len(mem) >= 2 or mem in ("x", "y", "z", "w"):
+                                self._add_match(results, seen, mem, "property", prefix_lower, 72)
 
                     if current_doc:
                         # Exclude the current line/token at (line, col) so unfinished typed/backspaced chars are never suggested
@@ -945,58 +1015,168 @@ class ProjectCompletionEngine:
                         for dm in doc_mems:
                             self._add_match(results, seen, dm, "property", prefix_lower, 70)
 
-                # F. Universal object methods
-                universal_methods = ["ToString", "Equals", "GetHashCode", "GetType"] if lang == "csharp" else ["toString", "valueOf"]
-                for um in universal_methods:
+                # F. Universal object methods (contributed by extensions)
+                for um in self._universal_methods.get(lang, []):
                     self._add_match(results, seen, um, "method", prefix_lower, 30)
 
             else:
                 # NORMAL WORD COMPLETION (Types, Functions, Keywords, Variables)
-                # 1. Dynamically indexed library types
+                # 0. Inherited members from base classes of types in current document (e.g. MonoBehaviour -> Component -> gameObject, transform)
+                base_ext_fn = self._base_type_extractors.get(lang)
+                if callable(base_ext_fn) and current_doc:
+                    try:
+                        seed_bases = list(base_ext_fn(current_doc) or [])
+                    except Exception:
+                        seed_bases = []
+                    inh_map = self._type_inheritance.get(lang, {})
+                    visited_bases = set()
+                    queue_bases = list(seed_bases)
+                    while queue_bases:
+                        bt = queue_bases.pop(0)
+                        if not bt or bt in visited_bases:
+                            continue
+                        visited_bases.add(bt)
+                        for p_bt in inh_map.get(bt, []):
+                            if p_bt not in visited_bases:
+                                queue_bases.append(p_bt)
+                        for m_name, m_kind in (self.type_members.get(bt) or lang_types.get(bt) or []):
+                            self._add_match(results, seen, m_name, m_kind, prefix_lower, 58, raw_prefix=prefix)
+
+                def _resolve_auto_import(type_key: str) -> tuple:
+                    ns_val = self.type_namespaces.get(type_key, "")
+                    if not ns_val:
+                        return ("", False)
+                    if ns_val.lower() in doc_usings_lower:
+                        return ("", True)
+                    if len(prefix_lower) < 3:
+                        return ("", False)
+                    ns_l = ns_val.lower()
+                    if any(bad in ns_l for bad in (".lowlevel", ".internal", ".experimental", ".tests", "jetbrains")):
+                        return ("", False)
+                    return (ns_val, False)
+
+                # 1. Dynamically indexed library types (filtered by compatible language)
                 for t, t_info in self.global_types.items():
-                    auto_imp = self.type_namespaces.get(t, "")
-                    self._add_match(results, seen, t, "class", prefix_lower, 55, auto_import=auto_imp)
+                    t_lang = (t_info.get("language") or "").lower()
+                    if t_lang and t_lang not in ("general", "dotnet", lang):
+                        continue
+                    auto_imp, is_imported = _resolve_auto_import(t)
+                    if self.type_namespaces.get(t, "") and not is_imported and not auto_imp:
+                        continue
+                    prio = 36 if auto_imp else 55
+                    self._add_match(results, seen, t, "class", prefix_lower, prio, auto_import=auto_imp, raw_prefix=prefix)
 
                 # 2. Dynamically harvested type names
                 for t_name in self.type_members.keys():
-                    auto_imp = self.type_namespaces.get(t_name, "")
-                    self._add_match(results, seen, t_name, "class", prefix_lower, 52, auto_import=auto_imp)
+                    t_info2 = self.global_types.get(t_name)
+                    if t_info2:
+                        t_lang2 = (t_info2.get("language") or "").lower()
+                        if t_lang2 and t_lang2 not in ("general", "dotnet", lang):
+                            continue
+                    auto_imp, is_imported = _resolve_auto_import(t_name)
+                    if self.type_namespaces.get(t_name, "") and not is_imported and not auto_imp:
+                        continue
+                    prio = 35 if auto_imp else 52
+                    self._add_match(results, seen, t_name, "class", prefix_lower, prio, auto_import=auto_imp, raw_prefix=prefix)
 
                 # 3. Known extension types and functions
                 for kt, kmems in lang_types.items():
                     type_kind = "class" if (kt and kt[0].isupper()) else "property"
-                    self._add_match(results, seen, kt, type_kind, prefix_lower, 50)
+                    self._add_match(results, seen, kt, type_kind, prefix_lower, 50, raw_prefix=prefix)
                     for m_name, m_kind in kmems:
-                        self._add_match(results, seen, m_name, m_kind, prefix_lower, 48)
+                        self._add_match(results, seen, m_name, m_kind, prefix_lower, 48, raw_prefix=prefix)
 
-                # 4. Workspace functions and variables
+                # 4. Current-file variables and functions (never leak unrelated class methods from other scripts)
                 for f_file, f_data in self.file_symbols.items():
                     norm_f_file = os.path.normcase(os.path.abspath(f_file)) if os.path.isabs(f_file) else os.path.normcase(f_file)
                     if norm_cur_file and norm_f_file == norm_cur_file:
                         for var_name in f_data["variables"].keys():
-                            self._add_match(results, seen, var_name, "variable", prefix_lower, 45)
-                    for func_name in f_data["functions"]:
-                        self._add_match(results, seen, func_name, "function", prefix_lower, 42)
+                            self._add_match(results, seen, var_name, "variable", prefix_lower, 45, raw_prefix=prefix)
+                        for func_name in f_data["functions"]:
+                            self._add_match(results, seen, func_name, "function", prefix_lower, 42, raw_prefix=prefix)
 
         # Sort: priority DESC, label length ASC
         results.sort(key=lambda x: (-x["priority"], len(x["label"])))
-        return results[:35]
+        return results[:300]
 
-    def _add_match(self, results: list, seen: set, label: str, kind: str, prefix_lower: str, base_priority: int, auto_import: str = ""):
+    def _fuzzy_score(self, label: str, prefix_lower: str) -> int:
+        if not prefix_lower:
+            return 0
+        ll = label.lower()
+        if ll.startswith(prefix_lower):
+            return 45
+        p_len = len(prefix_lower)
+        # 1. CamelCase / word-boundary initials + tail match (e.g. NMA -> NavMeshAgent, NMAegnt -> NavMeshAgent)
+        words = self._word_tokens_cache.get(label)
+        if words is None:
+            words = _WORD_TOKEN_RE.findall(label)
+            if len(self._word_tokens_cache) >= 10000:
+                self._word_tokens_cache.clear()
+            self._word_tokens_cache[label] = words
+        if len(words) >= 2:
+            initials = "".join(w[0].lower() for w in words)
+            if initials.startswith(prefix_lower):
+                return 32
+            # Match prefix chars sequentially across word starts/bodies with tolerance for 1 adjacent swap
+            wi, pi = 0, 0
+            while wi < len(words) and pi < p_len:
+                wl = words[wi].lower()
+                if wl[0] == prefix_lower[pi]:
+                    # Consume matching chars (or 1 adjacent transposition) in this word
+                    ci = 0
+                    while ci < len(wl) and pi < p_len:
+                        if wl[ci] == prefix_lower[pi]:
+                            ci += 1
+                            pi += 1
+                        elif ci + 1 < len(wl) and pi + 1 < p_len and wl[ci] == prefix_lower[pi + 1] and wl[ci + 1] == prefix_lower[pi]:
+                            ci += 2
+                            pi += 2
+                        else:
+                            break
+                wi += 1
+            if pi == p_len:
+                return 28
+
+        # 2. Substring match (len >= 3)
+        if p_len >= 3 and prefix_lower in ll:
+            return 16
+
+        # 3. Tight subsequence match (only if starting at index 0 or hitting >= 2 CamelCase boundaries)
+        p_idx = 0
+        camel_hits = 0
+        first_hit = -1
+        for i, ch in enumerate(ll):
+            if ch == prefix_lower[p_idx]:
+                if first_hit == -1:
+                    first_hit = i
+                if i == 0 or label[i].isupper() or label[i - 1] in ("_", "-"):
+                    camel_hits += 1
+                p_idx += 1
+                if p_idx == p_len:
+                    break
+        if p_idx == p_len and (first_hit == 0 or camel_hits >= 2):
+            return 18 if camel_hits >= 2 else 10
+        return -1
+
+    def _add_match(self, results: list, seen: set, label: str, kind: str, prefix_lower: str, base_priority: int, auto_import: str = "", raw_prefix: str = ""):
         if not label:
+            return
+        if kind == "class" and (len(label) <= 1 or (label[0].islower() and len(label) <= 3) or re.match(r'^T\d+$', label)):
             return
         key = (label, kind)
         if key in seen:
             return
-        if label.lower() == prefix_lower:
+        # Allow case-mismatch completions (e.g. 'Navmeshagent' -> 'NavMeshAgent') and exact types that need auto-import.
+        is_exact_match = (label == raw_prefix) if raw_prefix else (label.lower() == prefix_lower)
+        if is_exact_match and not auto_import:
             return
 
         priority = base_priority
         if prefix_lower:
-            if label.lower().startswith(prefix_lower):
-                priority = base_priority + 25
-            else:
+            fscore = self._fuzzy_score(label, prefix_lower)
+            if fscore < 0:
                 return
+            priority = base_priority + fscore
 
         seen.add(key)
         item = {
@@ -1011,33 +1191,17 @@ class ProjectCompletionEngine:
 
     def _detect_language(self, ext: str, doc: str) -> str:
         clean_ext = ext.lower().lstrip(".")
-        ext_map = {
-            "gd": "gdscript",
-            "rs": "rust",
-            "cs": "csharp",
-            "py": "python",
-            "ts": "typescript", "tsx": "typescript",
-            "js": "javascript", "jsx": "javascript",
-            "cpp": "cpp", "cc": "cpp", "cxx": "cpp", "c": "c", "h": "cpp", "hpp": "cpp",
-            "astro": "astro",
-            "vue": "vue",
-            "svelte": "svelte",
-            "go": "go",
-            "json": "json",
-            "html": "html",
-            "css": "css",
-            "qml": "qml"
-        }
-        if clean_ext in ext_map:
-            return ext_map[clean_ext]
+        from languages import EXT_TO_LANG as _ext_map
+        if "." + clean_ext in _ext_map:
+            return _ext_map["." + clean_ext]
         if clean_ext in self.COMMON_TYPE_MEMBERS:
             return clean_ext
-        if "extends " in doc or "class_name " in doc:
-            return "gdscript"
-        if "fn main()" in doc or "pub struct" in doc:
-            return "rust"
-        if "using " in doc or "namespace " in doc:
-            return "csharp"
+        for lang_name, det_fn in list(self._lang_detectors):
+            try:
+                if det_fn(doc):
+                    return lang_name
+            except Exception:
+                pass
         return "general"
 
     def load_referenced_xml_docs(self, project_dir: str):
@@ -1061,7 +1225,7 @@ class ProjectCompletionEngine:
                         break
 
             funcs = list(data.get("functions", []))
-            types = list(data.get("classes", []))
+            types = list(data.get("types", data.get("classes", [])))
             vars_dict = data.get("variables", {})
             props = list(vars_dict.keys())
 
@@ -1080,9 +1244,54 @@ class ProjectCompletionEngine:
                 "variables": list(set(props))
             }
 
-    def get_symbol_info(self, symbol: str, file_path: str = "", doc_text: str = "", language: str = "") -> Optional[Dict[str, Any]]:
+    def _pick_best_xml_entry(self, entries: List[Dict[str, Any]], call_arg_count: int = -1) -> Optional[Dict[str, Any]]:
+        if not entries:
+            return None
+        if call_arg_count >= 0:
+            exact_cnt = [e for e in entries if len(e.get("args") or []) == call_arg_count]
+            if exact_cnt:
+                best = max(exact_cnt, key=lambda e: len(e.get("doc") or ""))
+            else:
+                best = min(entries, key=lambda e: (abs(len(e.get("args") or []) - call_arg_count), -len(e.get("doc") or "")))
+        else:
+            best = max(entries, key=lambda e: (len(e.get("args") or []), len(e.get("doc") or "")))
+        if len(entries) <= 1:
+            return best
+        # Include overload count in title/doc if multiple overloads exist
+        res = dict(best)
+        res["title"] = f"{best['title']}  (+{len(entries) - 1} overloads)"
+        return res
+
+    def get_symbol_info(self, symbol: str, file_path: str = "", doc_text: str = "", language: str = "", full_expr: str = "", call_arg_count: int = -1) -> Optional[Dict[str, Any]]:
         if not symbol:
             return None
+
+        # 0. Qualified XML overload lookup when full_expr has receiver (e.g. Physics.Raycast, col.Raycast)
+        if full_expr and "." in full_expr:
+            recv = full_expr.rsplit(".", 1)[0].split(".")[-1].strip()
+            if recv:
+                recv_type = ""
+                if doc_text:
+                    m = re.search(rf'(?:\bvar\s+{re.escape(recv)}\s*=\s*(?:new\s+)?([A-Z][A-Za-z0-9_]*)|\b([A-Za-z0-9_<>]+)\s+{re.escape(recv)}\s*(?:=|;|,|\)|\{{))', doc_text)
+                    if m:
+                        cand = (m.group(1) or m.group(2) or "").split("<")[0].strip()
+                        if cand and cand.lower() not in {"return", "new", "var", "in", "is", "as", "if", "else"}:
+                            recv_type = cand
+                if not recv_type and file_path in self.file_symbols:
+                    recv_type = self.file_symbols[file_path]["variables"].get(recv, "")
+                if not recv_type:
+                    recv_type = recv
+                with self.lock:
+                    q_key = f"{recv_type}.{symbol}"
+                    entries = self.xml_doc_overloads.get(q_key)
+                    if not entries:
+                        q_low = q_key.lower()
+                        for k_ov, v_ov in self.xml_doc_overloads.items():
+                            if k_ov.lower() == q_low:
+                                entries = v_ov
+                                break
+                    if entries:
+                        return self._pick_best_xml_entry(entries, call_arg_count)
 
         # 1. Check workspace parsed definitions
         with self.lock:
@@ -1091,6 +1300,8 @@ class ProjectCompletionEngine:
 
         # 2. Check XML documentation cache
         with self.lock:
+            if symbol in self.xml_doc_overloads and self.xml_doc_overloads[symbol]:
+                return self._pick_best_xml_entry(self.xml_doc_overloads[symbol], call_arg_count)
             if symbol in self.xml_doc_cache:
                 return self.xml_doc_cache[symbol]
 
@@ -1099,6 +1310,8 @@ class ProjectCompletionEngine:
         if project_dir and os.path.isdir(project_dir):
             self.discover_and_index_dependencies(project_dir)
             with self.lock:
+                if symbol in self.xml_doc_overloads and self.xml_doc_overloads[symbol]:
+                    return self._pick_best_xml_entry(self.xml_doc_overloads[symbol], call_arg_count)
                 if symbol in self.xml_doc_cache:
                     return self.xml_doc_cache[symbol]
                 if symbol in self.global_declarations and self.global_declarations[symbol]:

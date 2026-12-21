@@ -6,6 +6,14 @@ if (typeof console === "undefined") {
     var console = { log: function() {}, warn: function() {}, error: function() {} };
 }
 
+var _aiDebugLogging = false;
+function setDebugLogging(enabled) {
+    _aiDebugLogging = !!enabled;
+}
+function _aiDbgLog(msg) {
+    if (_aiDebugLogging) console.log(msg);
+}
+
 /**
  * Normalizes language names to a canonical identifier.
  */
@@ -201,18 +209,18 @@ function parseReplacementResponse(response, preferredLang, originalSelectedText,
     var selLineCount = origLines.length > 0 ? origLines.length : 1;
     var selChars = origText.length;
 
-    console.log("[AIReplacement] Selection start: " + selStart);
-    console.log("[AIReplacement] Selection end: " + selEnd);
-    console.log("[AIReplacement] Selection lines: " + selLineCount);
-    console.log("[AIReplacement] Selection chars: " + selChars);
-    console.log("[AIReplacement] Raw CustomApi response: " + (response || ""));
+    _aiDbgLog("[AIReplacement] Selection start: " + selStart);
+    _aiDbgLog("[AIReplacement] Selection end: " + selEnd);
+    _aiDbgLog("[AIReplacement] Selection lines: " + selLineCount);
+    _aiDbgLog("[AIReplacement] Selection chars: " + selChars);
+    _aiDbgLog("[AIReplacement] Raw CustomApi response: " + (response || ""));
 
     if (!response || typeof response !== "string") {
-        console.log("[AIReplacement] Parsed state: INVALID");
-        console.log("[AIReplacement] Replacement lines: 0");
-        console.log("[AIReplacement] Replacement chars: 0");
-        console.log("[AIReplacement] Scope validation: FAIL");
-        console.log("[AIReplacement] Replacement applied: false");
+        _aiDbgLog("[AIReplacement] Parsed state: INVALID");
+        _aiDbgLog("[AIReplacement] Replacement lines: 0");
+        _aiDbgLog("[AIReplacement] Replacement chars: 0");
+        _aiDbgLog("[AIReplacement] Scope validation: FAIL");
+        _aiDbgLog("[AIReplacement] Replacement applied: false");
         return { status: "invalid", code: null, state: "INVALID" };
     }
 
@@ -240,14 +248,14 @@ function parseReplacementResponse(response, preferredLang, originalSelectedText,
             var replLineCount = replLines.length;
             var replChars = extracted.length;
 
-            console.log("[AIReplacement] Parsed state: FIXED_CODE");
-            console.log("[AIReplacement] Replacement lines: " + replLineCount);
-            console.log("[AIReplacement] Replacement chars: " + replChars);
+            _aiDbgLog("[AIReplacement] Parsed state: FIXED_CODE");
+            _aiDbgLog("[AIReplacement] Replacement lines: " + replLineCount);
+            _aiDbgLog("[AIReplacement] Replacement chars: " + replChars);
 
             var scopeCheck = validateReplacementScope(extracted, origText, ctx);
             if (!scopeCheck.isValid) {
-                console.log("[AIReplacement] Scope validation: FAIL");
-                console.log("[AIReplacement] Replacement applied: false");
+                _aiDbgLog("[AIReplacement] Scope validation: FAIL");
+                _aiDbgLog("[AIReplacement] Replacement applied: false");
                 logStage4Diagnostic("scope_mismatch", null, scopeCheck.reason);
                 return {
                     status: "scope_mismatch",
@@ -258,11 +266,11 @@ function parseReplacementResponse(response, preferredLang, originalSelectedText,
             }
 
             if (origText && extracted.trim() === origText.trim()) {
-                console.log("[AIReplacement] Parsed state: UNCHANGED");
-                console.log("[AIReplacement] Replacement lines: 0");
-                console.log("[AIReplacement] Replacement chars: 0");
-                console.log("[AIReplacement] Scope validation: PASS");
-                console.log("[AIReplacement] Replacement applied: false");
+                _aiDbgLog("[AIReplacement] Parsed state: UNCHANGED");
+                _aiDbgLog("[AIReplacement] Replacement lines: 0");
+                _aiDbgLog("[AIReplacement] Replacement chars: 0");
+                _aiDbgLog("[AIReplacement] Scope validation: PASS");
+                _aiDbgLog("[AIReplacement] Replacement applied: false");
                 logStage4Diagnostic("unchanged", extracted);
                 return {
                     status: "unchanged",
@@ -273,7 +281,7 @@ function parseReplacementResponse(response, preferredLang, originalSelectedText,
                 };
             }
 
-            console.log("[AIReplacement] Scope validation: PASS");
+            _aiDbgLog("[AIReplacement] Scope validation: PASS");
             logStage4Diagnostic("replacement", extracted);
             return {
                 status: "replacement",
@@ -283,11 +291,11 @@ function parseReplacementResponse(response, preferredLang, originalSelectedText,
             };
         }
 
-        console.log("[AIReplacement] Parsed state: INVALID");
-        console.log("[AIReplacement] Replacement lines: 0");
-        console.log("[AIReplacement] Replacement chars: 0");
-        console.log("[AIReplacement] Scope validation: FAIL");
-        console.log("[AIReplacement] Replacement applied: false");
+        _aiDbgLog("[AIReplacement] Parsed state: INVALID");
+        _aiDbgLog("[AIReplacement] Replacement lines: 0");
+        _aiDbgLog("[AIReplacement] Replacement chars: 0");
+        _aiDbgLog("[AIReplacement] Scope validation: FAIL");
+        _aiDbgLog("[AIReplacement] Replacement applied: false");
         logStage4Diagnostic("invalid", null);
         return { status: "invalid", code: null, state: "INVALID" };
     }
@@ -304,11 +312,11 @@ function parseReplacementResponse(response, preferredLang, originalSelectedText,
         if (directExtracted && directExtracted.length > 0) {
             // Check Rule 4: If code is already correct, return it unchanged
             if (origText && directExtracted.trim() === origText.trim()) {
-                console.log("[AIReplacement] Parsed state: UNCHANGED");
-                console.log("[AIReplacement] Replacement lines: 0");
-                console.log("[AIReplacement] Replacement chars: 0");
-                console.log("[AIReplacement] Scope validation: PASS");
-                console.log("[AIReplacement] Replacement applied: false");
+                _aiDbgLog("[AIReplacement] Parsed state: UNCHANGED");
+                _aiDbgLog("[AIReplacement] Replacement lines: 0");
+                _aiDbgLog("[AIReplacement] Replacement chars: 0");
+                _aiDbgLog("[AIReplacement] Scope validation: PASS");
+                _aiDbgLog("[AIReplacement] Replacement applied: false");
                 logStage4Diagnostic("unchanged", directExtracted);
                 return {
                     status: "unchanged",
@@ -323,14 +331,14 @@ function parseReplacementResponse(response, preferredLang, originalSelectedText,
             var directReplLineCount = directReplLines.length;
             var directReplChars = directExtracted.length;
 
-            console.log("[AIReplacement] Parsed state: FIXED_CODE");
-            console.log("[AIReplacement] Replacement lines: " + directReplLineCount);
-            console.log("[AIReplacement] Replacement chars: " + directReplChars);
+            _aiDbgLog("[AIReplacement] Parsed state: FIXED_CODE");
+            _aiDbgLog("[AIReplacement] Replacement lines: " + directReplLineCount);
+            _aiDbgLog("[AIReplacement] Replacement chars: " + directReplChars);
 
             var directScopeCheck = validateReplacementScope(directExtracted, origText, ctx);
             if (!directScopeCheck.isValid) {
-                console.log("[AIReplacement] Scope validation: FAIL");
-                console.log("[AIReplacement] Replacement applied: false");
+                _aiDbgLog("[AIReplacement] Scope validation: FAIL");
+                _aiDbgLog("[AIReplacement] Replacement applied: false");
                 logStage4Diagnostic("scope_mismatch", null, directScopeCheck.reason);
                 return {
                     status: "scope_mismatch",
@@ -340,7 +348,7 @@ function parseReplacementResponse(response, preferredLang, originalSelectedText,
                 };
             }
 
-            console.log("[AIReplacement] Scope validation: PASS");
+            _aiDbgLog("[AIReplacement] Scope validation: PASS");
             logStage4Diagnostic("replacement", directExtracted);
             return {
                 status: "replacement",
@@ -361,11 +369,11 @@ function parseReplacementResponse(response, preferredLang, originalSelectedText,
     }
 
     if (isSuccess) {
-        console.log("[AIReplacement] Parsed state: SUCCESS");
-        console.log("[AIReplacement] Replacement lines: 0");
-        console.log("[AIReplacement] Replacement chars: 0");
-        console.log("[AIReplacement] Scope validation: PASS");
-        console.log("[AIReplacement] Replacement applied: false");
+        _aiDbgLog("[AIReplacement] Parsed state: SUCCESS");
+        _aiDbgLog("[AIReplacement] Replacement lines: 0");
+        _aiDbgLog("[AIReplacement] Replacement chars: 0");
+        _aiDbgLog("[AIReplacement] Scope validation: PASS");
+        _aiDbgLog("[AIReplacement] Replacement applied: false");
         return {
             status: "success",
             code: null,
@@ -393,14 +401,14 @@ function parseReplacementResponse(response, preferredLang, originalSelectedText,
             var replLineCountLegacy = replLinesLegacy.length;
             var replCharsLegacy = extractedLegacy.length;
 
-            console.log("[AIReplacement] Parsed state: REPLACEMENT_CODE");
-            console.log("[AIReplacement] Replacement lines: " + replLineCountLegacy);
-            console.log("[AIReplacement] Replacement chars: " + replCharsLegacy);
+            _aiDbgLog("[AIReplacement] Parsed state: REPLACEMENT_CODE");
+            _aiDbgLog("[AIReplacement] Replacement lines: " + replLineCountLegacy);
+            _aiDbgLog("[AIReplacement] Replacement chars: " + replCharsLegacy);
 
             var scopeCheckLegacy = validateReplacementScope(extractedLegacy, origText, ctx);
             if (!scopeCheckLegacy.isValid) {
-                console.log("[AIReplacement] Scope validation: FAIL");
-                console.log("[AIReplacement] Replacement applied: false");
+                _aiDbgLog("[AIReplacement] Scope validation: FAIL");
+                _aiDbgLog("[AIReplacement] Replacement applied: false");
                 return {
                     status: "scope_mismatch",
                     code: null,
@@ -409,7 +417,7 @@ function parseReplacementResponse(response, preferredLang, originalSelectedText,
                 };
             }
 
-            console.log("[AIReplacement] Scope validation: PASS");
+            _aiDbgLog("[AIReplacement] Scope validation: PASS");
             return {
                 status: "replacement",
                 code: extractedLegacy,
@@ -417,40 +425,40 @@ function parseReplacementResponse(response, preferredLang, originalSelectedText,
             };
         }
 
-        console.log("[AIReplacement] Parsed state: INVALID");
-        console.log("[AIReplacement] Replacement lines: 0");
-        console.log("[AIReplacement] Replacement chars: 0");
-        console.log("[AIReplacement] Scope validation: FAIL");
-        console.log("[AIReplacement] Replacement applied: false");
+        _aiDbgLog("[AIReplacement] Parsed state: INVALID");
+        _aiDbgLog("[AIReplacement] Replacement lines: 0");
+        _aiDbgLog("[AIReplacement] Replacement chars: 0");
+        _aiDbgLog("[AIReplacement] Scope validation: FAIL");
+        _aiDbgLog("[AIReplacement] Replacement applied: false");
         return { status: "invalid", code: null, state: "INVALID" };
     }
 
     // 4. Legacy NO_CHANGE
     if (noChangeIdx !== -1) {
-        console.log("[AIReplacement] Parsed state: NO_CHANGE");
-        console.log("[AIReplacement] Replacement lines: 0");
-        console.log("[AIReplacement] Replacement chars: 0");
-        console.log("[AIReplacement] Scope validation: PASS");
-        console.log("[AIReplacement] Replacement applied: false");
+        _aiDbgLog("[AIReplacement] Parsed state: NO_CHANGE");
+        _aiDbgLog("[AIReplacement] Replacement lines: 0");
+        _aiDbgLog("[AIReplacement] Replacement chars: 0");
+        _aiDbgLog("[AIReplacement] Scope validation: PASS");
+        _aiDbgLog("[AIReplacement] Replacement applied: false");
         return { status: "no_change", code: null, state: "NO_CHANGE" };
     }
 
     // 5. Legacy INSUFFICIENT_CONTEXT
     if (insuffIdx !== -1) {
-        console.log("[AIReplacement] Parsed state: INSUFFICIENT_CONTEXT");
-        console.log("[AIReplacement] Replacement lines: 0");
-        console.log("[AIReplacement] Replacement chars: 0");
-        console.log("[AIReplacement] Scope validation: PASS");
-        console.log("[AIReplacement] Replacement applied: false");
+        _aiDbgLog("[AIReplacement] Parsed state: INSUFFICIENT_CONTEXT");
+        _aiDbgLog("[AIReplacement] Replacement lines: 0");
+        _aiDbgLog("[AIReplacement] Replacement chars: 0");
+        _aiDbgLog("[AIReplacement] Scope validation: PASS");
+        _aiDbgLog("[AIReplacement] Replacement applied: false");
         return { status: "insufficient_context", code: null, state: "INSUFFICIENT_CONTEXT" };
     }
 
     // 6. INVALID / EXPLANATION ONLY (Case D & E)
-    console.log("[AIReplacement] Parsed state: INVALID");
-    console.log("[AIReplacement] Replacement lines: 0");
-    console.log("[AIReplacement] Replacement chars: 0");
-    console.log("[AIReplacement] Scope validation: FAIL");
-    console.log("[AIReplacement] Replacement applied: false");
+    _aiDbgLog("[AIReplacement] Parsed state: INVALID");
+    _aiDbgLog("[AIReplacement] Replacement lines: 0");
+    _aiDbgLog("[AIReplacement] Replacement chars: 0");
+    _aiDbgLog("[AIReplacement] Scope validation: FAIL");
+    _aiDbgLog("[AIReplacement] Replacement applied: false");
     var rejReason = "No code block returned in AI response (explanation only).";
     logStage4Diagnostic("invalid", null, rejReason);
     return { status: "invalid", code: null, state: "INVALID", explanation: (response || "").trim(), error: rejReason };
@@ -663,14 +671,14 @@ function sanitizeExtractedCode(code, originalSelectedText) {
         if (!origStartsWithParen) {
             var cLines = cleaned.split(/\r?\n/);
             if (cLines.length > 0 && cLines[0].trim() === "(") {
-                console.log("[AIReplacement] Diagnostic: Detected and removed spurious leading '(' line introduced by AI response.");
+                _aiDbgLog("[AIReplacement] Diagnostic: Detected and removed spurious leading '(' line introduced by AI response.");
                 cLines.shift();
                 cleaned = cLines.join("\n").trim();
             } else if (cleaned.charAt(0) === '(') {
                 var openCount = (cleaned.match(/\(/g) || []).length;
                 var closeCount = (cleaned.match(/\)/g) || []).length;
                 if (openCount > closeCount) {
-                    console.log("[AIReplacement] Diagnostic: Detected and removed spurious leading '(' character introduced by AI response.");
+                    _aiDbgLog("[AIReplacement] Diagnostic: Detected and removed spurious leading '(' character introduced by AI response.");
                     cleaned = cleaned.substring(1).trim();
                 }
             }
@@ -681,6 +689,7 @@ function sanitizeExtractedCode(code, originalSelectedText) {
 }
 
 function logStage4Diagnostic(status, extracted, rejectionReason) {
+    if (!_aiDebugLogging) return;
     var first10 = (extracted || "").substring(0, 10);
     var last10 = (extracted || "").length > 10 ? (extracted || "").substring((extracted || "").length - 10) : (extracted || "");
     console.log("[AI_DIAGNOSTIC_STAGE_4] === EXTRACTED REPLACEMENT CODE IMMEDIATELY AFTER PARSING ===");

@@ -12,7 +12,6 @@ Rectangle {
     color: theme ? theme.bgTerminal : "#181818"
 
         property bool isSplitTerminal: false
-    property string secTerminalBuffer: ""
     property bool isSecCommandRunning: false
     property string activeTab: "TERMINAL" // "TERMINAL", "OUTPUT", "PROBLEMS"
     property var commandHistory: []
@@ -20,40 +19,33 @@ Rectangle {
     property bool isCommandRunning: (typeof terminalBackend !== "undefined" && terminalBackend && terminalBackend.is_running_cmd) ? terminalBackend.is_running_cmd() : false
     property string currentCwd: (typeof terminalBackend !== "undefined" && terminalBackend && terminalBackend.get_cwd) ? terminalBackend.get_cwd() : ((typeof backend !== "undefined" && backend && backend.folder_path) ? backend.folder_path : "C:\\")
     property string currentPrompt: (typeof terminalBackend !== "undefined" && terminalBackend && terminalBackend.get_prompt) ? terminalBackend.get_prompt() : ("PS " + currentCwd + "> ")
-    property string terminalBuffer: ""
+    property string _terminalTail: ""
+    property string _secTerminalTail: ""
     property string outputBuffer: "[Pod Studio Output & Execution Channel Ready]\n"
+    property int maxTerminalLines: 3000
+    property int maxOutputChars: 200000
+    property var primaryInputItem: null
+    property var secInputItem: null
+
+    onVisibleChanged: {
+        if (visible && typeof terminalBackend !== "undefined" && terminalBackend && terminalBackend.ensure_default_session) {
+            terminalBackend.ensure_default_session();
+        }
+    }
 
     readonly property var promptMatch: {
-        var buf = root.terminalBuffer;
-        return buf ? buf.match(/(?:^|\r?\n)(PS [^\r\n>]+> ?|[^\r\n$]+[$#] ?)\s*$/) : null;
+        var buf = root._terminalTail;
+        return buf ? buf.match(/^(PS [^\r\n>]+> ?|[^\r\n$]+[$#] ?)\s*$/) : null;
     }
     readonly property string realPrompt: promptMatch ? promptMatch[1] : (root.currentPrompt || "PS > ")
-    readonly property string displayedHistory: {
-        if (!root.terminalBuffer) return "";
-        if (promptMatch) {
-            var idx = root.terminalBuffer.lastIndexOf(promptMatch[1]);
-            if (idx >= 0) {
-                return root.terminalBuffer.substring(0, idx);
-            }
-        }
-        return root.terminalBuffer;
-    }
+    readonly property string displayedTail: promptMatch ? "" : root._terminalTail
 
     readonly property var secPromptMatch: {
-        var buf = root.secTerminalBuffer;
-        return buf ? buf.match(/(?:^|\r?\n)(PS [^\r\n>]+> ?|[^\r\n$]+[$#] ?)\s*$/) : null;
+        var buf = root._secTerminalTail;
+        return buf ? buf.match(/^(PS [^\r\n>]+> ?|[^\r\n$]+[$#] ?)\s*$/) : null;
     }
     readonly property string secRealPrompt: secPromptMatch ? secPromptMatch[1] : (root.currentPrompt || "PS > ")
-    readonly property string secDisplayedHistory: {
-        if (!root.secTerminalBuffer) return "";
-        if (secPromptMatch) {
-            var idx = root.secTerminalBuffer.lastIndexOf(secPromptMatch[1]);
-            if (idx >= 0) {
-                return root.secTerminalBuffer.substring(0, idx);
-            }
-        }
-        return root.secTerminalBuffer;
-    }
+    readonly property string secDisplayedTail: secPromptMatch ? "" : root._secTerminalTail
 
     function escapeHtml(text) {
         if (!text) return "";
@@ -63,17 +55,21 @@ Rectangle {
             .replace(/>/g, "&gt;");
     }
 
-    function formatTerminalHistory(raw) {
-        if (!raw) return "";
-        var clean = raw.replace(/\r\n/g, "\n").replace(/\r/g, "");
-        var esc = escapeHtml(clean);
+    function formatTerminalLine(lineText) {
+        if (!lineText) return "";
+        var esc = escapeHtml(lineText);
         var purple = (typeof theme !== "undefined" && theme && theme.terminalPrompt) ? theme.terminalPrompt : "#a855f7";
         var styled = esc.replace(/(PS [^&\r\n]+&gt;)/g, '<span style="color: ' + purple + '; font-weight: normal;">$1</span>');
         return "<pre style='margin: 0; padding: 0; font-family: inherit; font-size: inherit; white-space: pre-wrap; word-wrap: break-word; color: " + (theme ? theme.textPrimary : "#cccccc") + "; font-weight: normal;'>" + styled + "</pre>";
     }
 
-    readonly property string formattedHistory: formatTerminalHistory(displayedHistory)
-    readonly property string secFormattedHistory: formatTerminalHistory(secDisplayedHistory)
+    ListModel {
+        id: terminalLinesModel
+    }
+
+    ListModel {
+        id: secTerminalLinesModel
+    }
 
     ListModel {
         id: problemsModel
@@ -82,18 +78,75 @@ Rectangle {
     property string pendingTerminalChunk: ""
     property string pendingSecTerminalChunk: ""
 
+    function _commitChunkToModel(chunk, isSec) {
+        if (!chunk) return;
+        var model = isSec ? secTerminalLinesModel : terminalLinesModel;
+        var combined = (isSec ? root._secTerminalTail : root._terminalTail) + chunk;
+        var parts = combined.split("\n");
+        var tail = parts.pop();
+        if (isSec) {
+            root._secTerminalTail = tail;
+        } else {
+            root._terminalTail = tail;
+        }
+        for (var i = 0; i < parts.length; i++) {
+            var ln = parts[i];
+            var hasPrompt = ln.indexOf("PS ") !== -1;
+            model.append({
+                rawLine: ln,
+                hasPrompt: hasPrompt,
+                styledLine: hasPrompt ? formatTerminalLine(ln) : ""
+            });
+        }
+        var overflow = model.count - root.maxTerminalLines;
+        if (overflow > 0) {
+            model.remove(0, overflow);
+        }
+    }
+
+    function _clearPaneModel(isSec) {
+        if (isSec) {
+            root.pendingSecTerminalChunk = "";
+            root._secTerminalTail = "";
+            secTerminalLinesModel.clear();
+        } else {
+            root.pendingTerminalChunk = "";
+            root._terminalTail = "";
+            terminalLinesModel.clear();
+        }
+    }
+
+    function _moveSecToPrimary() {
+        terminalLinesModel.clear();
+        for (var i = 0; i < secTerminalLinesModel.count; i++) {
+            terminalLinesModel.append(secTerminalLinesModel.get(i));
+        }
+        root._terminalTail = root._secTerminalTail;
+        _clearPaneModel(true);
+    }
+
+    function _appendOutputText(line) {
+        var next = root.outputBuffer + line;
+        if (next.length > root.maxOutputChars) {
+            var cutIdx = next.length - root.maxOutputChars;
+            var nl = next.indexOf("\n", cutIdx);
+            next = (nl !== -1 && nl + 1 < next.length) ? next.substring(nl + 1) : next.substring(cutIdx);
+        }
+        root.outputBuffer = next;
+    }
+
     Timer {
         id: terminalFlushTimer
         interval: 16
         repeat: false
         onTriggered: {
             if (root.pendingTerminalChunk.length > 0) {
-                root.terminalBuffer += root.pendingTerminalChunk;
+                root._commitChunkToModel(root.pendingTerminalChunk, false);
                 root.pendingTerminalChunk = "";
                 scrollTimer.restart();
             }
             if (root.pendingSecTerminalChunk.length > 0) {
-                root.secTerminalBuffer += root.pendingSecTerminalChunk;
+                root._commitChunkToModel(root.pendingSecTerminalChunk, true);
                 root.pendingSecTerminalChunk = "";
                 scrollTimer.restart();
             }
@@ -103,13 +156,7 @@ Rectangle {
     function appendTerminalText(text, isSec) {
         if (!text) return;
         if (text === "__CLEAR_BUFFER__") {
-            if (isSec) {
-                root.pendingSecTerminalChunk = "";
-                root.secTerminalBuffer = "";
-            } else {
-                root.pendingTerminalChunk = "";
-                root.terminalBuffer = "";
-            }
+            _clearPaneModel(isSec);
             return;
         }
 
@@ -117,7 +164,7 @@ Rectangle {
         if (isSec) {
             root.pendingSecTerminalChunk += normalized;
             if (root.pendingSecTerminalChunk.length >= 2048) {
-                root.secTerminalBuffer += root.pendingSecTerminalChunk;
+                root._commitChunkToModel(root.pendingSecTerminalChunk, true);
                 root.pendingSecTerminalChunk = "";
                 scrollTimer.restart();
             } else {
@@ -126,7 +173,7 @@ Rectangle {
         } else {
             root.pendingTerminalChunk += normalized;
             if (root.pendingTerminalChunk.length >= 2048) {
-                root.terminalBuffer += root.pendingTerminalChunk;
+                root._commitChunkToModel(root.pendingTerminalChunk, false);
                 root.pendingTerminalChunk = "";
                 scrollTimer.restart();
             } else {
@@ -172,14 +219,14 @@ Rectangle {
 
         function onOutputLogReceived(channel, text) {
             var ts = new Date().toLocaleTimeString();
-            root.outputBuffer += "[" + ts + "] [" + channel + "] " + text + "\n";
+            root._appendOutputText("[" + ts + "] [" + channel + "] " + text + "\n");
             scrollTimer.restart();
         }
     }
 
     function addOutputLog(channel, text) {
         var ts = new Date().toLocaleTimeString();
-        root.outputBuffer += "[" + ts + "] [" + channel + "] " + text + "\n";
+        root._appendOutputText("[" + ts + "] [" + channel + "] " + text + "\n");
         scrollTimer.restart();
     }
 
@@ -189,7 +236,10 @@ Rectangle {
         repeat: false
         onTriggered: {
             if (root.activeTab === "TERMINAL") {
-                terminalFlickable.contentY = Math.max(0, terminalFlickable.contentHeight - terminalFlickable.height);
+                terminalFlickable.positionViewAtEnd();
+                if (root.isSplitTerminal) {
+                    secTerminalFlickable.positionViewAtEnd();
+                }
             } else if (root.activeTab === "OUTPUT") {
                 outputFlickable.contentY = Math.max(0, outputFlickable.contentHeight - outputFlickable.height);
             }
@@ -248,7 +298,7 @@ Rectangle {
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 root.activeTab = "TERMINAL";
-                                activeTerminalInput.forceActiveFocus();
+                                if (root.primaryInputItem) root.primaryInputItem.forceActiveFocus();
                             }
                         }
                     }
@@ -408,7 +458,7 @@ Rectangle {
                                 if (typeof terminalBackend !== "undefined" && terminalBackend && terminalBackend.restart) {
                                     terminalBackend.restart();
                                 }
-                                root.terminalBuffer += "\n[Session restarted]\n";
+                                root.appendTerminalText("\n[Session restarted]\n", false);
                             }
                         }
                     }
@@ -439,8 +489,16 @@ Rectangle {
                                 if (root.activeTab === "OUTPUT") {
                                     root.outputBuffer = "";
                                 } else if (root.activeTab === "PROBLEMS") {
-                                    if (typeof backend !== "undefined" && backend && backend.check_diagnostics) {
-                                        backend.check_diagnostics("", "", "");
+                                    var fp = (typeof editorArea !== "undefined" && editorArea) ? (editorArea.activeFilePath || "") : "";
+                                    var txt = (typeof editorArea !== "undefined" && editorArea && editorArea.currentTab) ? (editorArea.currentTab.content || "") : "";
+                                    var lang = (typeof editorArea !== "undefined" && editorArea) ? (editorArea.currentLanguageId || "") : "";
+                                    if (typeof backend !== "undefined" && backend && backend.request_diagnostics) {
+                                        backend.request_diagnostics(fp, txt, lang);
+                                    } else if (typeof backend !== "undefined" && backend && backend.check_diagnostics) {
+                                        backend.check_diagnostics(fp, txt, lang);
+                                    }
+                                    if (fp && typeof extensionManager !== "undefined" && extensionManager && extensionManager.run_diagnostics_for_file) {
+                                        extensionManager.run_diagnostics_for_file(fp);
                                     }
                                 } else {
                                     root.clearTerminal();
@@ -545,8 +603,7 @@ Rectangle {
                                             if (typeof terminalBackend !== "undefined" && terminalBackend && terminalBackend.close_session) {
                                                 terminalBackend.close_session(0);
                                             }
-                                            root.terminalBuffer = root.secTerminalBuffer;
-                                            root.secTerminalBuffer = "";
+                                            root._moveSecToPrimary();
                                             root.isSplitTerminal = false;
                                         }
                                     }
@@ -561,19 +618,25 @@ Rectangle {
                             MouseArea {
                                 anchors.fill: parent
                                 cursorShape: Qt.IBeamCursor
-                                onClicked: activeTerminalInput.forceActiveFocus()
+                                onClicked: {
+                                    if (root.primaryInputItem) root.primaryInputItem.forceActiveFocus();
+                                }
                             }
 
-                            Flickable {
+                            ListView {
                                 id: terminalFlickable
                                 anchors.fill: parent
-                                contentWidth: width
-                                contentHeight: Math.max(height, terminalContentColumn.height + 24)
                                 boundsBehavior: Flickable.StopAtBounds
                                 clip: true
+                                model: terminalLinesModel
+                                topMargin: 6
+                                bottomMargin: 12
+                                spacing: 2
 
                                 TapHandler {
-                                    onTapped: activeTerminalInput.forceActiveFocus()
+                                    onTapped: {
+                                        if (root.primaryInputItem) root.primaryInputItem.forceActiveFocus();
+                                    }
                                 }
 
                                 ScrollBar.vertical: ScrollBar {
@@ -581,27 +644,47 @@ Rectangle {
                                     width: 8
                                 }
 
-                                Column {
-                                    id: terminalContentColumn
-                                    width: parent.width - 16
+                                delegate: TextEdit {
+                                    width: terminalFlickable.width - 16
                                     x: 8
-                                    y: 6
+                                    readOnly: true
+                                    selectByMouse: true
+                                    color: theme ? theme.textPrimary : "#cccccc"
+                                    font.pixelSize: 12
+                                    font.family: theme ? theme.fontFamilyMono : "monospace"
+                                    wrapMode: TextEdit.Wrap
+                                    text: model.hasPrompt ? model.styledLine : model.rawLine
+                                    textFormat: model.hasPrompt ? TextEdit.RichText : TextEdit.PlainText
+
+                                    TapHandler {
+                                        onTapped: {
+                                            if (root.primaryInputItem) root.primaryInputItem.forceActiveFocus();
+                                        }
+                                    }
+                                }
+
+                                footer: Column {
+                                    width: terminalFlickable.width - 16
+                                    x: 8
                                     spacing: 2
 
                                     TextEdit {
-                                        id: terminalHistoryView
+                                        id: terminalTailView
                                         width: parent.width
+                                        visible: root.displayedTail.length > 0
                                         readOnly: true
                                         selectByMouse: true
                                         color: theme ? theme.textPrimary : "#cccccc"
                                         font.pixelSize: 12
                                         font.family: theme ? theme.fontFamilyMono : "monospace"
                                         wrapMode: TextEdit.Wrap
-                                        text: root.formattedHistory
-                                        textFormat: TextEdit.RichText
+                                        text: root.displayedTail.indexOf("PS ") !== -1 ? root.formatTerminalLine(root.displayedTail) : root.displayedTail
+                                        textFormat: root.displayedTail.indexOf("PS ") !== -1 ? TextEdit.RichText : TextEdit.PlainText
 
                                         TapHandler {
-                                            onTapped: activeTerminalInput.forceActiveFocus()
+                                            onTapped: {
+                                                if (root.primaryInputItem) root.primaryInputItem.forceActiveFocus();
+                                            }
                                         }
                                     }
 
@@ -627,6 +710,7 @@ Rectangle {
                                             selectByMouse: true
                                             focus: root.activeTab === "TERMINAL"
                                             cursorVisible: activeFocus
+                                            Component.onCompleted: root.primaryInputItem = activeTerminalInput
 
                                             Keys.onPressed: function(event) {
                                                 if (event.key === Qt.Key_C && (event.modifiers & Qt.ControlModifier)) {
@@ -730,7 +814,7 @@ Rectangle {
                                             if (typeof terminalBackend !== "undefined" && terminalBackend && terminalBackend.close_session) {
                                                 terminalBackend.close_session(1);
                                             }
-                                            root.secTerminalBuffer = "";
+                                            root._clearPaneModel(true);
                                             root.isSplitTerminal = false;
                                         }
                                     }
@@ -745,40 +829,62 @@ Rectangle {
                             MouseArea {
                                 anchors.fill: parent
                                 cursorShape: Qt.IBeamCursor
-                                onClicked: secTerminalInput.forceActiveFocus()
+                                onClicked: {
+                                    if (root.secInputItem) root.secInputItem.forceActiveFocus();
+                                }
                             }
 
-                            Flickable {
+                            ListView {
                                 id: secTerminalFlickable
                                 anchors.fill: parent
-                                contentWidth: width
-                                contentHeight: Math.max(height, secTerminalContentCol.height + 24)
                                 boundsBehavior: Flickable.StopAtBounds
                                 clip: true
+                                model: secTerminalLinesModel
+                                topMargin: 6
+                                bottomMargin: 12
+                                spacing: 2
 
                                 ScrollBar.vertical: ScrollBar {
                                     policy: ScrollBar.AsNeeded
                                     width: 8
                                 }
 
-                                Column {
-                                    id: secTerminalContentCol
-                                    width: parent.width - 16
+                                delegate: TextEdit {
+                                    width: secTerminalFlickable.width - 16
                                     x: 8
-                                    y: 6
+                                    readOnly: true
+                                    selectByMouse: true
+                                    color: theme ? theme.textPrimary : "#cccccc"
+                                    font.pixelSize: 12
+                                    font.family: theme ? theme.fontFamilyMono : "monospace"
+                                    wrapMode: TextEdit.Wrap
+                                    text: model.hasPrompt ? model.styledLine : model.rawLine
+                                    textFormat: model.hasPrompt ? TextEdit.RichText : TextEdit.PlainText
+
+                                    TapHandler {
+                                        onTapped: {
+                                            if (root.secInputItem) root.secInputItem.forceActiveFocus();
+                                        }
+                                    }
+                                }
+
+                                footer: Column {
+                                    width: secTerminalFlickable.width - 16
+                                    x: 8
                                     spacing: 2
 
                                     TextEdit {
-                                        id: secTerminalHistoryView
+                                        id: secTerminalTailView
                                         width: parent.width
+                                        visible: root.secDisplayedTail.length > 0
                                         readOnly: true
                                         selectByMouse: true
                                         color: theme ? theme.textPrimary : "#cccccc"
                                         font.pixelSize: 12
                                         font.family: theme ? theme.fontFamilyMono : "monospace"
                                         wrapMode: TextEdit.Wrap
-                                        text: root.secFormattedHistory
-                                        textFormat: TextEdit.RichText
+                                        text: root.secDisplayedTail.indexOf("PS ") !== -1 ? root.formatTerminalLine(root.secDisplayedTail) : root.secDisplayedTail
+                                        textFormat: root.secDisplayedTail.indexOf("PS ") !== -1 ? TextEdit.RichText : TextEdit.PlainText
                                     }
 
                                     RowLayout {
@@ -801,6 +907,7 @@ Rectangle {
                                             font.family: theme ? theme.fontFamilyMono : "monospace"
                                             selectByMouse: true
                                             cursorVisible: activeFocus
+                                            Component.onCompleted: root.secInputItem = secTerminalInput
 
                                             Keys.onPressed: function(event) {
                                                 if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
@@ -985,16 +1092,16 @@ Rectangle {
     function executeCommand(customCmd) {
         root.activeTab = "TERMINAL";
         if (root.pendingTerminalChunk.length > 0) {
-            root.terminalBuffer += root.pendingTerminalChunk;
+            root._commitChunkToModel(root.pendingTerminalChunk, false);
             root.pendingTerminalChunk = "";
         }
-        var cmd = (typeof customCmd !== "undefined") ? customCmd : activeTerminalInput.text;
+        var cmd = (typeof customCmd !== "undefined") ? customCmd : (root.primaryInputItem ? root.primaryInputItem.text : "");
         if (!customCmd) {
             if (cmd.trim().length > 0) {
                 root.commandHistory.push(cmd);
                 root.historyIndex = -1;
             }
-            activeTerminalInput.text = "";
+            if (root.primaryInputItem) root.primaryInputItem.text = "";
         }
 
         if (!root.isCommandRunning) {
@@ -1009,9 +1116,9 @@ Rectangle {
             terminalBackend.send_command(cmd);
         } else {
             if (!root.isCommandRunning) {
-                root.terminalBuffer += root.currentPrompt + cmd + "\n";
+                root._commitChunkToModel(root.currentPrompt + cmd + "\n", false);
             }
-            root.terminalBuffer += "[Pod Simulated]: " + cmd + "\n";
+            root._commitChunkToModel("[Pod Simulated]: " + cmd + "\n", false);
             scrollTimer.restart();
         }
     }
@@ -1056,7 +1163,7 @@ Rectangle {
         if (typeof terminalBackend !== "undefined" && terminalBackend && terminalBackend.clear) {
             terminalBackend.clear();
         } else {
-            root.terminalBuffer = "";
+            root._clearPaneModel(false);
         }
     }
 }

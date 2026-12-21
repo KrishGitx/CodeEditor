@@ -1,0 +1,48 @@
+{
+  "id": "dgx.csharp",
+  "name": "C# Language Extension",
+  "main": "main.py",
+  "icon": "code",
+  "version": "1.0.0",
+  "description": "C# / .NET / Unity language support and Roslyn compiler diagnostics via dotnet",
+  "author": "DGX Studio",
+  "languages": [
+    "csharp"
+  ],
+  "extensions": [
+    ".cs",
+    ".csx"
+  ],
+  "lsp": {
+    "command": "LSPDaemon.py",
+    "args": [
+      "--lang",
+      "csharp"
+    ],
+    "transport": "stdio",
+    "languages": [
+      "csharp"
+    ]
+  },
+  "diagnostics": {
+    "supportedExtensions": [
+      ".cs",
+      ".csx"
+    ],
+    "command": "python",
+    "args": [
+      "${extensionDir}/check.py",
+      "${filePath}"
+    ],
+    "regex": "([^\\r\\n(]+)\\((\\d+),(\\d+)\\):\\s*(error|warning)\\s+([A-Z]+\\d+):\\s*(.+)",
+    "groups": {
+      "file": 1,
+      "line": 2,
+      "column": 3,
+      "severity": 4,
+      "code": 5,
+      "message": 6
+    },
+    "source": "dotnet / Roslyn"
+  }
+}

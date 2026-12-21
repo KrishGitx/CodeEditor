@@ -1,0 +1,31 @@
+{
+  "id": "dgx.unity",
+  "name": "Unity Tools",
+  "icon": "code",
+  "version": "1.0.0",
+  "description": "Unity C# IntelliSense, PackageCache & Managed XML indexing, and UnityShadow Roslyn diagnostics.",
+  "author": "DGX Studio",
+  "languages": ["csharp"],
+  "extensions": [".cs", ".csx"],
+  "workspaceContains": ["ProjectSettings/ProjectVersion.txt", "Assets"],
+  "main": "main.py",
+  "contributes": {
+    "exclusions": ["library", "temp", "logs", "usersettings", "memorycaptures"]
+  },
+  "diagnostics": {
+    "supportedExtensions": [".cs", ".csx"],
+    "manifests": ["ProjectSettings/ProjectVersion.txt"],
+    "command": "python",
+    "args": ["${extensionDir}/check.py", "${filePath}"],
+    "regex": "([^\\r\\n(]+)\\((\\d+),(\\d+)\\):\\s*(error|warning)\\s+([A-Z]+\\d+):\\s*(.+)",
+    "groups": {
+      "file": 1,
+      "line": 2,
+      "column": 3,
+      "severity": 4,
+      "code": 5,
+      "message": 6
+    },
+    "source": "Unity / Roslyn"
+  }
+}

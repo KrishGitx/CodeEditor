@@ -9,7 +9,11 @@ import threading
 import time
 import re
 from typing import Optional, Callable
-from PySide6.QtCore import QObject, Signal, Slot
+from PySide6.QtCore import QObject, Signal, Slot, Property
+
+
+def _is_ai_debug_enabled() -> bool:
+    return os.environ.get("DGX_AI_DEBUG", "").strip().lower() in ("1", "true", "yes", "on")
 
 # Reconfigure Windows stdout/stderr to UTF-8 to prevent 'charmap' crashes on Unicode emojis (e.g. 😎, 🔥)
 if sys.platform == "win32":
@@ -162,14 +166,18 @@ class AIBackend(QObject):
         self.active_worker = None
         self.current_msg_id = 0
 
+    @Property(bool, constant=True)
+    def aiDebugEnabled(self) -> bool:
+        return _is_ai_debug_enabled()
+
     @property
     def is_connected(self) -> bool:
         if AIBackend._custom_resolver is not None:
             return True
         if custom_api_available:
             try:
-                client = ChatGPTClient(headless=True)
-                return getattr(client, "is_connected", False)
+                client = getattr(ChatGPTClient, "_instance", None)
+                return getattr(client, "is_connected", False) if client is not None else False
             except Exception:
                 return False
         return False
@@ -245,13 +253,14 @@ class AIBackend(QObject):
                 display_prompt = code_match.group(1).strip()
 
         # Stage 2 Diagnostic: Exact final prompt sent to AI
-        p_first20 = worker_prompt[:20] if worker_prompt else ""
-        p_last20 = worker_prompt[-20:] if len(worker_prompt or "") > 20 else worker_prompt or ""
-        _safe_print("[AI_DIAGNOSTIC_STAGE_2] === EXACT FINAL PROMPT SENT TO AI ===")
-        _safe_print(f"[AI_DIAGNOSTIC_STAGE_2] Length: {len(worker_prompt or '')}")
-        _safe_print(f"[AI_DIAGNOSTIC_STAGE_2] First 20 chars: {repr(p_first20)}")
-        _safe_print(f"[AI_DIAGNOSTIC_STAGE_2] Last 20 chars: {repr(p_last20)}")
-        _safe_print(f"[AI_DIAGNOSTIC_STAGE_2] Full prompt (with whitespace visible): {repr(worker_prompt or '')}")
+        if _is_ai_debug_enabled():
+            p_first20 = worker_prompt[:20] if worker_prompt else ""
+            p_last20 = worker_prompt[-20:] if len(worker_prompt or "") > 20 else worker_prompt or ""
+            _safe_print("[AI_DIAGNOSTIC_STAGE_2] === EXACT FINAL PROMPT SENT TO AI ===")
+            _safe_print(f"[AI_DIAGNOSTIC_STAGE_2] Length: {len(worker_prompt or '')}")
+            _safe_print(f"[AI_DIAGNOSTIC_STAGE_2] First 20 chars: {repr(p_first20)}")
+            _safe_print(f"[AI_DIAGNOSTIC_STAGE_2] Last 20 chars: {repr(p_last20)}")
+            _safe_print(f"[AI_DIAGNOSTIC_STAGE_2] Full prompt (with whitespace visible): {repr(worker_prompt or '')}")
 
         # Emit user message for UI display - ONLY user visible prompt, NEVER internal instruction
         self.messageReceived.emit(f"user_{self.current_msg_id}", "user", display_prompt)
@@ -263,13 +272,14 @@ class AIBackend(QObject):
 
         def on_done(full_text):
             # Stage 3 Diagnostic: Complete raw AI response before parsing
-            r_first20 = (full_text or "")[:20]
-            r_last20 = (full_text or "")[-20:] if len(full_text or "") > 20 else (full_text or "")
-            _safe_print("[AI_DIAGNOSTIC_STAGE_3] === COMPLETE RAW AI RESPONSE BEFORE PARSING ===")
-            _safe_print(f"[AI_DIAGNOSTIC_STAGE_3] Length: {len(full_text or '')}")
-            _safe_print(f"[AI_DIAGNOSTIC_STAGE_3] First 20 chars: {repr(r_first20)}")
-            _safe_print(f"[AI_DIAGNOSTIC_STAGE_3] Last 20 chars: {repr(r_last20)}")
-            _safe_print(f"[AI_DIAGNOSTIC_STAGE_3] Full raw response (with whitespace visible): {repr(full_text or '')}")
+            if _is_ai_debug_enabled():
+                r_first20 = (full_text or "")[:20]
+                r_last20 = (full_text or "")[-20:] if len(full_text or "") > 20 else (full_text or "")
+                _safe_print("[AI_DIAGNOSTIC_STAGE_3] === COMPLETE RAW AI RESPONSE BEFORE PARSING ===")
+                _safe_print(f"[AI_DIAGNOSTIC_STAGE_3] Length: {len(full_text or '')}")
+                _safe_print(f"[AI_DIAGNOSTIC_STAGE_3] First 20 chars: {repr(r_first20)}")
+                _safe_print(f"[AI_DIAGNOSTIC_STAGE_3] Last 20 chars: {repr(r_last20)}")
+                _safe_print(f"[AI_DIAGNOSTIC_STAGE_3] Full raw response (with whitespace visible): {repr(full_text or '')}")
 
             cleaned = clean_ai_text(full_text)
             if cleaned and cleaned.strip():
@@ -297,8 +307,9 @@ class AIBackend(QObject):
         self.cancel()
         if custom_api_available:
             try:
-                client = ChatGPTClient(headless=True)
-                client.reset()
+                inst = getattr(ChatGPTClient, "_instance", None)
+                if inst is not None:
+                    inst.reset(wait=False)
             except Exception as e:
                 print(f"[AIBackend] Clear chat client reset notice: {e}")
         self.statusChanged.emit("idle")
@@ -316,3 +327,15 @@ class AIBackend(QObject):
             ChatGPTClient(headless=True)
         except Exception:
             pass
+
+    @Slot()
+    def shutdown(self):
+        """Cleanly closes any initialized Playwright browser/session on app exit."""
+        self.cancel()
+        if custom_api_available:
+            try:
+                inst = getattr(ChatGPTClient, "_instance", None)
+                if inst is not None:
+                    inst.close()
+            except Exception:
+                pass

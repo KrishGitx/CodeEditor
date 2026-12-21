@@ -44,6 +44,85 @@ Window {
     onWidthChanged: syncMaximizeState()
     onHeightChanged: syncMaximizeState()
 
+    property bool _pendingCloseAfterSaveAs: false
+
+    onClosing: function(close) {
+        if (typeof editorArea !== "undefined" && editorArea && editorArea.tabModel) {
+            var tm = editorArea.tabModel;
+            for (var i = 0; i < tm.count; i++) {
+                var t = tm.get(i);
+                if (t && t.isDirty) {
+                    if (typeof backend !== "undefined" && backend && backend.confirm_save_changes) {
+                        var res = backend.confirm_save_changes(t.title || "Untitled");
+                        if (res === "save") {
+                            editorArea.switchToTab(i);
+                            if (t.path && t.path.indexOf("whiteboard://") !== 0) {
+                                editorArea.saveCurrentFile();
+                            } else {
+                                mainWindow._pendingCloseAfterSaveAs = true;
+                                close.accepted = false;
+                                if (t.isWhiteboard) {
+                                    editorArea.openWhiteboardSaveDialog();
+                                } else {
+                                    saveAsDialog.open();
+                                }
+                                return;
+                            }
+                        } else if (res === "discard") {
+                            tm.setProperty(i, "isDirty", false);
+                        } else if (res === "cancel") {
+                            mainWindow._pendingCloseAfterSaveAs = false;
+                            close.accepted = false;
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Lazy-loading state flags (panels & dialogs stay unloaded until opened)
+    property bool _aiEverOpened: false
+    property bool _musicEverOpened: false
+    property bool _terminalEverOpened: false
+    property bool _extSidebarEverOpened: false
+    property bool _profilerEverOpened: false
+    property var _pendingAiAction: null
+
+    readonly property var aiWorkspace: aiWorkspaceLoader.item
+    readonly property var musicPlayerPanel: musicPlayerLoader.item
+    readonly property var terminalPanel: terminalPanelLoader.item
+    readonly property var extensionsSidebarPanel: extensionsSidebarLoader.item
+    readonly property var profilerDialog: profilerDialogLoader.item
+
+    onAiVisibleChanged: {
+        if (aiVisible) {
+            _aiEverOpened = true;
+            if (typeof aiBackend !== "undefined" && aiBackend && aiBackend.prewarm) {
+                aiBackend.prewarm();
+            }
+        }
+    }
+    onMusicVisibleChanged: {
+        if (musicVisible) _musicEverOpened = true;
+    }
+    onCurrentSidebarViewChanged: {
+        if (currentSidebarView === "extensions") _extSidebarEverOpened = true;
+    }
+
+    function runWithAiWorkspace(fn) {
+        if (!mainWindow.rightPanelVisible) {
+            mainWindow.rightPanelVisible = true;
+        }
+        mainWindow.aiVisible = true;
+        mainWindow._aiEverOpened = true;
+        if (aiWorkspaceLoader.item) {
+            fn(aiWorkspaceLoader.item);
+        } else {
+            mainWindow._pendingAiAction = fn;
+        }
+    }
+
     // Panel Resizing & Layout Properties
     property real explorerWidth: 220
     property real rightPanelWidth: 300
@@ -55,9 +134,10 @@ Window {
     property bool rightPanelVisible: true
     property bool terminalVisible: false
     property bool aiVisible: false
-    property bool musicVisible: true
+    property bool musicVisible: false
     property bool zenMode: false
     property bool editorMaximized: false
+    property bool themeSettingsVisible: false
     property bool whiteboardVisible: false
     property string currentSidebarView: "explorer" // "explorer" or "extensions"
 
@@ -130,9 +210,6 @@ Window {
         function onFileOpened(path, content) {
             editorArea.loadFile(path, content);
             appHeader.activeFilePath = path;
-            if (typeof explorerPanel !== "undefined" && explorerPanel && explorerPanel.selectAndRevealFile && path) {
-                explorerPanel.selectAndRevealFile(path);
-            }
         }
 
         function onFileSaved(path, success) {
@@ -187,6 +264,14 @@ Window {
         currentFolder: StandardPaths.writableLocation(StandardPaths.DocumentsLocation)
         onAccepted: {
             editorArea.saveAsCurrentFile(selectedFile.toString());
+            if (mainWindow._pendingCloseAfterSaveAs) {
+                mainWindow._pendingCloseAfterSaveAs = false;
+                mainWindow.close();
+            }
+        }
+        onRejected: {
+            editorArea.pendingCloseAfterSaveAs = false;
+            mainWindow._pendingCloseAfterSaveAs = false;
         }
     }
 
@@ -202,23 +287,37 @@ Window {
     // =========================================================================
     // SINGLE OWNER KEYBOARD SHORTCUTS (DYNAMICALLY CUSTOMIZABLE)
     // =========================================================================
+    readonly property bool suppressGlobalShortcuts: Boolean(
+        (typeof appHeader !== "undefined" && appHeader && appHeader.anyMenuOpen) ||
+        (typeof fileLauncherOverlay !== "undefined" && fileLauncherOverlay && fileLauncherOverlay.visible) ||
+        (typeof topMenuPopover !== "undefined" && topMenuPopover && topMenuPopover.visible) ||
+        (typeof settingsOverlay !== "undefined" && settingsOverlay && settingsOverlay.visible) ||
+        (typeof smartInstallDialog !== "undefined" && smartInstallDialog && smartInstallDialog.visible) ||
+        (typeof mainWindow.themeSettingsVisible !== "undefined" && mainWindow.themeSettingsVisible)
+    )
+
     Shortcut {
+        enabled: !mainWindow.suppressGlobalShortcuts
         sequence: "F2"
         onActivated: mainWindow.renameActiveOrSelectedFile()
     }
     Shortcut {
+        enabled: !mainWindow.suppressGlobalShortcuts
         sequence: (theme && theme.shortcutNewFile) ? theme.shortcutNewFile : "Ctrl+N"
         onActivated: editorArea.createNewFile()
     }
     Shortcut {
+        enabled: !mainWindow.suppressGlobalShortcuts
         sequence: (theme && theme.shortcutOpenFile) ? theme.shortcutOpenFile : "Ctrl+O"
         onActivated: openFileDialog.open()
     }
     Shortcut {
+        enabled: !mainWindow.suppressGlobalShortcuts
         sequence: (theme && theme.shortcutOpenFolder) ? theme.shortcutOpenFolder : "Ctrl+Shift+O"
         onActivated: openFolderDialog.open()
     }
     Shortcut {
+        enabled: !mainWindow.suppressGlobalShortcuts
         sequence: (theme && theme.shortcutSave) ? theme.shortcutSave : "Ctrl+S"
         onActivated: {
             var saved = editorArea.saveCurrentFile();
@@ -228,54 +327,73 @@ Window {
         }
     }
     Shortcut {
+        enabled: !mainWindow.suppressGlobalShortcuts
         sequence: (theme && theme.shortcutSaveAs) ? theme.shortcutSaveAs : "Ctrl+Shift+S"
-        onActivated: saveAsDialog.open()
+        onActivated: {
+            if (editorArea.currentTab && editorArea.currentTab.isWhiteboard) {
+                editorArea.openWhiteboardSaveDialog();
+            } else {
+                saveAsDialog.open();
+            }
+        }
     }
     Shortcut {
+        enabled: !mainWindow.suppressGlobalShortcuts
         sequence: (theme && theme.shortcutCloseTab) ? theme.shortcutCloseTab : "Ctrl+W"
         onActivated: editorArea.closeActiveTab()
     }
     Shortcut {
+        enabled: !mainWindow.suppressGlobalShortcuts
         sequence: (theme && theme.shortcutFind) ? theme.shortcutFind : "Ctrl+F"
         onActivated: editorArea.showFind(false)
     }
     Shortcut {
+        enabled: !mainWindow.suppressGlobalShortcuts
         sequence: (theme && theme.shortcutReplace) ? theme.shortcutReplace : "Ctrl+H"
         onActivated: editorArea.showFind(true)
     }
     Shortcut {
+        enabled: !mainWindow.suppressGlobalShortcuts
         sequence: "Ctrl+Z"
         onActivated: editorArea.undo()
     }
     Shortcut {
+        enabled: !mainWindow.suppressGlobalShortcuts
         sequence: "Ctrl+Y"
         onActivated: editorArea.redo()
     }
     Shortcut {
+        enabled: !mainWindow.suppressGlobalShortcuts
         sequence: "Ctrl+Shift+Z"
         onActivated: editorArea.redo()
     }
     Shortcut {
+        enabled: !mainWindow.suppressGlobalShortcuts
         sequence: (theme && theme.shortcutFormat) ? theme.shortcutFormat : "Shift+Alt+F"
         onActivated: editorArea.formatDocument()
     }
     Shortcut {
+        enabled: !mainWindow.suppressGlobalShortcuts
         sequence: (theme && theme.shortcutRun) ? theme.shortcutRun : "F5"
         onActivated: mainWindow.runActiveFile()
     }
     Shortcut {
+        enabled: !mainWindow.suppressGlobalShortcuts
         sequence: (theme && theme.shortcutToggleExplorer) ? theme.shortcutToggleExplorer : "Ctrl+B"
         onActivated: mainWindow.explorerVisible = !mainWindow.explorerVisible
     }
     Shortcut {
+        enabled: !mainWindow.suppressGlobalShortcuts
         sequence: (theme && theme.shortcutToggleTerminal) ? theme.shortcutToggleTerminal : "Ctrl+`"
         onActivated: mainWindow.terminalVisible = !mainWindow.terminalVisible
     }
     Shortcut {
+        enabled: !mainWindow.suppressGlobalShortcuts
         sequence: (theme && theme.shortcutZenMode) ? theme.shortcutZenMode : "Ctrl+K Z"
         onActivated: mainWindow.toggleMaximizeEditor()
     }
     Shortcut {
+        enabled: !mainWindow.suppressGlobalShortcuts
         sequences: ["Ctrl+=", "Ctrl++", StandardKey.ZoomIn]
         context: Qt.ApplicationShortcut
         onActivated: {
@@ -285,6 +403,7 @@ Window {
         }
     }
     Shortcut {
+        enabled: !mainWindow.suppressGlobalShortcuts
         sequences: ["Ctrl+-", StandardKey.ZoomOut]
         context: Qt.ApplicationShortcut
         onActivated: {
@@ -294,6 +413,7 @@ Window {
         }
     }
     Shortcut {
+        enabled: !mainWindow.suppressGlobalShortcuts
         sequences: ["Ctrl+0"]
         context: Qt.ApplicationShortcut
         onActivated: {
@@ -301,6 +421,7 @@ Window {
         }
     }
     Shortcut {
+        enabled: !mainWindow.suppressGlobalShortcuts
         sequence: "F11"
         context: Qt.ApplicationShortcut
         onActivated: {
@@ -312,6 +433,7 @@ Window {
         }
     }
     Shortcut {
+        enabled: !mainWindow.suppressGlobalShortcuts
         sequence: (theme && theme.shortcutSettings) ? theme.shortcutSettings : "Ctrl+,"
         onActivated: {
             settingsOverlay.pendingCategoryIndex = 0;
@@ -320,6 +442,7 @@ Window {
         }
     }
     Shortcut {
+        enabled: !mainWindow.suppressGlobalShortcuts
         sequence: "Ctrl+K Ctrl+S"
         onActivated: {
             settingsOverlay.pendingCategoryIndex = 3;
@@ -328,6 +451,7 @@ Window {
         }
     }
     Shortcut {
+        enabled: !mainWindow.suppressGlobalShortcuts
         sequence: "Ctrl+Shift+X"
         onActivated: {
             if (mainWindow.explorerVisible && mainWindow.currentSidebarView === "extensions") {
@@ -338,6 +462,7 @@ Window {
         }
     }
     Shortcut {
+        enabled: !mainWindow.suppressGlobalShortcuts
         sequence: (theme && theme.shortcutToggleAI) ? theme.shortcutToggleAI : "Ctrl+Shift+A"
         onActivated: {
             if (!mainWindow.rightPanelVisible) {
@@ -349,6 +474,7 @@ Window {
         }
     }
     Shortcut {
+        enabled: !mainWindow.suppressGlobalShortcuts
         sequence: (theme && theme.shortcutToggleMusic) ? theme.shortcutToggleMusic : "Ctrl+Shift+M"
         onActivated: {
             if (!mainWindow.rightPanelVisible) {
@@ -360,18 +486,17 @@ Window {
         }
     }
     Shortcut {
+        enabled: !mainWindow.suppressGlobalShortcuts
         sequence: (theme && theme.shortcutComment) ? theme.shortcutComment : "Ctrl+/"
         onActivated: editorArea.toggleComment()
     }
     Shortcut {
+        enabled: !mainWindow.suppressGlobalShortcuts
         sequence: (theme && theme.shortcutWhiteboard) ? theme.shortcutWhiteboard : "Ctrl+Alt+W"
         onActivated: editorArea.openWhiteboardTab()
     }
     Shortcut {
-        sequence: "Ctrl+\\"
-        onActivated: editorArea.toggleSplitEditor()
-    }
-    Shortcut {
+        enabled: !mainWindow.suppressGlobalShortcuts
         sequence: "Alt+Z"
         onActivated: {
             if (theme) {
@@ -383,7 +508,9 @@ Window {
     Shortcut {
         sequence: "Escape"
         onActivated: {
-            if (settingsOverlay.visible) {
+            if (mainWindow.themeSettingsVisible) {
+                mainWindow.themeSettingsVisible = false;
+            } else if (settingsOverlay.visible) {
                 settingsOverlay.visible = false;
             }
         }
@@ -428,7 +555,18 @@ Window {
             explorerVisible: mainWindow.explorerVisible
             terminalVisible: mainWindow.terminalVisible
             aiVisible: mainWindow.aiVisible
+            fileLauncherOpen: fileLauncherOverlay.visible
+            activePopoverMenu: topMenuPopover.visible ? topMenuPopover.activeMenu : ""
 
+            onFileLauncherRequested: {
+                topMenuPopover.close();
+                if (fileLauncherOverlay.visible) fileLauncherOverlay.close();
+                else fileLauncherOverlay.open();
+            }
+            onMenuPopoverRequested: function(menuName, anchorX) {
+                if (fileLauncherOverlay.visible) fileLauncherOverlay.close();
+                topMenuPopover.openMenu(menuName, anchorX);
+            }
             onNewFileRequested: editorArea.createNewFile()
             onOpenFileRequested: openFileDialog.open()
             onOpenFolderRequested: openFolderDialog.open()
@@ -437,7 +575,13 @@ Window {
                 var s = editorArea.saveCurrentFile();
                 if (!s) saveAsDialog.open();
             }
-            onSaveAsRequested: saveAsDialog.open()
+            onSaveAsRequested: {
+                if (editorArea.currentTab && editorArea.currentTab.isWhiteboard) {
+                    editorArea.openWhiteboardSaveDialog();
+                } else {
+                    saveAsDialog.open();
+                }
+            }
             onCloseTabRequested: editorArea.closeActiveTab()
             onToggleExplorerRequested: mainWindow.explorerVisible = !mainWindow.explorerVisible
             onToggleTerminalRequested: mainWindow.terminalVisible = !mainWindow.terminalVisible
@@ -524,9 +668,7 @@ Window {
                         }
                     }
                     onThemesRequested: {
-                        settingsOverlay.pendingCategoryIndex = 1;
-                        if (settingsDialogLoader.item) settingsDialogLoader.item.activeCategoryIndex = 1;
-                        settingsOverlay.visible = true;
+                        mainWindow.themeSettingsVisible = true;
                     }
                 }
 
@@ -559,15 +701,19 @@ Window {
                         }
                     }
 
-                    // 2. Extensions View (Shows right in the sidebar like VS Code)
-                    ExtensionsSidebarPanel {
-                        id: extensionsSidebarPanel
-                        objectName: "extensionsSidebarPanel"
+                    // 2. Extensions View (Lazy-loaded when Extensions sidebar is opened)
+                    Loader {
+                        id: extensionsSidebarLoader
                         anchors.fill: parent
+                        active: mainWindow.currentSidebarView === "extensions" || mainWindow._extSidebarEverOpened
                         visible: mainWindow.currentSidebarView === "extensions"
-                        onExtensionSelected: function(extData) {
-                            if (editorArea) {
-                                editorArea.openExtensionDetailsTab(extData);
+                        sourceComponent: ExtensionsSidebarPanel {
+                            objectName: "extensionsSidebarPanel"
+                            anchors.fill: parent
+                            onExtensionSelected: function(extData) {
+                                if (editorArea) {
+                                    editorArea.openExtensionDetailsTab(extData);
+                                }
                             }
                         }
                     }
@@ -609,26 +755,36 @@ Window {
                             }
                         }
                         onRequestRunFile: mainWindow.runActiveFile()
-                        onSaveAsRequested: saveAsDialog.open()
-
-                        onAskAi: function(code, startPos, endPos, langId) {
-                            if (!mainWindow.rightPanelVisible) {
-                                mainWindow.rightPanelVisible = true;
-                            }
-                            mainWindow.aiVisible = true;
-                            if (startPos !== undefined && endPos !== undefined && startPos >= 0 && endPos >= startPos) {
-                                aiWorkspace.askAboutSelection(code, startPos, endPos, langId || statusBar.currentLanguage);
-                            } else {
-                                aiWorkspace.askAboutCode(code);
+                        onSaveAsRequested: {
+                if (editorArea.currentTab && editorArea.currentTab.isWhiteboard) {
+                    editorArea.openWhiteboardSaveDialog();
+                } else {
+                    saveAsDialog.open();
+                }
+            }
+                        onWhiteboardSaveAsFinished: function(saved) {
+                            if (mainWindow._pendingCloseAfterSaveAs) {
+                                mainWindow._pendingCloseAfterSaveAs = false;
+                                if (saved) {
+                                    mainWindow.close();
+                                }
                             }
                         }
 
+                        onAskAi: function(code, startPos, endPos, langId) {
+                            mainWindow.runWithAiWorkspace(function(ai) {
+                                if (startPos !== undefined && endPos !== undefined && startPos >= 0 && endPos >= startPos) {
+                                    ai.askAboutSelection(code, startPos, endPos, langId || statusBar.currentLanguage);
+                                } else {
+                                    ai.askAboutCode(code);
+                                }
+                            });
+                        }
+
                         onSendAiPrompt: function(prompt) {
-                            if (!mainWindow.rightPanelVisible) {
-                                mainWindow.rightPanelVisible = true;
-                            }
-                            mainWindow.aiVisible = true;
-                            aiWorkspace.sendDirectPrompt(prompt);
+                            mainWindow.runWithAiWorkspace(function(ai) {
+                                ai.sendDirectPrompt(prompt);
+                            });
                         }
 
                         onActiveFileChanged: function(path, name, lang, dirty) {
@@ -672,29 +828,39 @@ Window {
                         anchors.fill: parent
                         spacing: 0
 
-                        // AI Workspace
-                        AIWorkspace {
-                            id: aiWorkspace
+                        // AI Workspace (Lazy-loaded when AI sidebar is first opened)
+                        Loader {
+                            id: aiWorkspaceLoader
                             Layout.fillWidth: true
                             Layout.preferredHeight: (mainWindow.aiVisible && mainWindow.musicVisible) ? (rightSidebar.height * mainWindow.aiMusicSplitRatio) : (mainWindow.aiVisible ? rightSidebar.height : 0)
+                            active: mainWindow.aiVisible || mainWindow._aiEverOpened
                             visible: mainWindow.aiVisible
-
-                            onInsertCodeRequested: function(code) {
-                                editorArea.insertSnippet(code);
+                            onLoaded: {
+                                if (mainWindow._pendingAiAction && item) {
+                                    var fn = mainWindow._pendingAiAction;
+                                    mainWindow._pendingAiAction = null;
+                                    fn(item);
+                                }
                             }
-                            onReplaceSelectionRequested: function(startPos, endPos, code, originalText) {
-                                editorArea.replaceSelection(startPos, endPos, code, originalText);
+                            sourceComponent: AIWorkspace {
+                                anchors.fill: parent
+                                onInsertCodeRequested: function(code) {
+                                    editorArea.insertSnippet(code);
+                                }
+                                onReplaceSelectionRequested: function(startPos, endPos, code, originalText) {
+                                    editorArea.replaceSelection(startPos, endPos, code, originalText);
+                                }
+                                onAiReplacementStarted: function(startPos, endPos, originalText) {
+                                    editorArea.startPendingAiReplacement(startPos, endPos, originalText);
+                                }
+                                onAiReplacementReady: function(startPos, endPos, code, originalText) {
+                                    editorArea.setPendingAiReplacement(startPos, endPos, code, originalText);
+                                }
+                                onAiReplacementFailed: {
+                                    editorArea.clearPendingAiReplacement();
+                                }
+                                onCloseRequested: mainWindow.aiVisible = false
                             }
-                            onAiReplacementStarted: function(startPos, endPos, originalText) {
-                                editorArea.startPendingAiReplacement(startPos, endPos, originalText);
-                            }
-                            onAiReplacementReady: function(startPos, endPos, code, originalText) {
-                                editorArea.setPendingAiReplacement(startPos, endPos, code, originalText);
-                            }
-                            onAiReplacementFailed: {
-                                editorArea.clearPendingAiReplacement();
-                            }
-                            onCloseRequested: mainWindow.aiVisible = false
                         }
 
                         // AI / Music Vertical SplitHandle (Single 1px divider between AI and Music)
@@ -712,14 +878,17 @@ Window {
                             }
                         }
 
-                        // Music Player Panel
-                        MusicPlayerPanel {
-                            id: musicPlayerPanel
+                        // Music Player Panel (Lazy-loaded)
+                        Loader {
+                            id: musicPlayerLoader
                             Layout.fillWidth: true
                             Layout.fillHeight: true
+                            active: mainWindow.musicVisible || mainWindow._musicEverOpened
                             visible: mainWindow.musicVisible
-
-                            onCloseRequested: mainWindow.musicVisible = false
+                            sourceComponent: MusicPlayerPanel {
+                                anchors.fill: parent
+                                onCloseRequested: mainWindow.musicVisible = false
+                            }
                         }
                     }
                 }
@@ -739,16 +908,21 @@ Window {
             }
         }
 
-        // 3. Bottom Terminal Panel (VS Code Style)
-        TerminalPanel {
-            id: terminalPanel
+        // 3. Bottom Terminal Panel (Lazy-loaded until first opened or Run invoked)
+        Loader {
+            id: terminalPanelLoader
             Layout.fillWidth: true
             Layout.preferredHeight: mainWindow.effectiveTerminalHeight
+            active: mainWindow.terminalVisible || mainWindow._terminalEverOpened
             visible: mainWindow.effectiveTerminalHeight > 0
+            onLoaded: mainWindow._terminalEverOpened = true
 
-            onCloseRequested: mainWindow.terminalVisible = false
-            onProblemSelected: function(filePath, line, column) {
-                editorArea.jumpToLineAndCol(line, column);
+            sourceComponent: TerminalPanel {
+                anchors.fill: parent
+                onCloseRequested: mainWindow.terminalVisible = false
+                onProblemSelected: function(filePath, line, column) {
+                    editorArea.jumpToLineAndCol(line, column);
+                }
             }
         }
 
@@ -770,7 +944,7 @@ Window {
             onSettingsRequested: settingsOverlay.visible = true
             onThemeSelected: function(tName) { theme.setTheme(tName); }
             onToggleMusicRequested: mainWindow.musicVisible = !mainWindow.musicVisible
-            onProfilerRequested: profilerDialog.visible = !profilerDialog.visible
+            onProfilerRequested: mainWindow.toggleProfiler()
         }
     }
     }
@@ -807,17 +981,60 @@ Window {
     }
 
     // =========================================================================
-    // SMART INSTALL MODAL OVERLAY
+    // SMART INSTALL MODAL OVERLAY (Lazy-loaded proxy preserves full API)
     // =========================================================================
-    SmartInstallDialog {
+    Item {
         id: smartInstallDialog
         objectName: "smartInstallDialog"
+        anchors.fill: parent
         z: 9990
-        onRetryRequested: function(action, filePath, langId) {
-            if (action === "format") {
-                editorArea.formatDocument();
-            } else if (action === "run") {
-                mainWindow.runActiveFile();
+        property bool _loaded: false
+        property bool isOpen: smartInstallLoader.item ? smartInstallLoader.item.isOpen : false
+        property string dialogState: smartInstallLoader.item ? smartInstallLoader.item.dialogState : "ready"
+        property bool isInstalling: smartInstallLoader.item ? smartInstallLoader.item.isInstalling : false
+        property bool isBackgrounded: smartInstallLoader.item ? smartInstallLoader.item.isBackgrounded : false
+        property string toolName: smartInstallLoader.item ? smartInstallLoader.item.toolName : ""
+        property int downloadPercentage: smartInstallLoader.item ? smartInstallLoader.item.downloadPercentage : 0
+        visible: smartInstallLoader.item ? smartInstallLoader.item.visible : false
+
+        function _ensureLoaded() {
+            if (!smartInstallDialog._loaded) {
+                smartInstallDialog._loaded = true;
+            }
+            return smartInstallLoader.item;
+        }
+        function openContext(context) {
+            var dlg = _ensureLoaded();
+            if (dlg && dlg.openContext) dlg.openContext(context);
+        }
+        function openProposal(proposal) {
+            var dlg = _ensureLoaded();
+            if (dlg && dlg.openProposal) dlg.openProposal(proposal);
+        }
+        function reportRetryResult(success, errorMessage) {
+            if (smartInstallLoader.item && smartInstallLoader.item.reportRetryResult) {
+                smartInstallLoader.item.reportRetryResult(success, errorMessage);
+            }
+        }
+
+        Loader {
+            id: smartInstallLoader
+            anchors.fill: parent
+            active: smartInstallDialog._loaded
+            sourceComponent: SmartInstallDialog {
+                anchors.fill: parent
+                onRetryRequested: function(action, filePath, langId) {
+                    if (action === "format") {
+                        editorArea.formatDocument();
+                    } else if (action === "run") {
+                        mainWindow.runActiveFile();
+                    }
+                }
+                onIsOpenChanged: {
+                    if (!isOpen && !isBackgrounded && !isInstalling) {
+                        smartInstallDialog._loaded = false;
+                    }
+                }
             }
         }
     }
@@ -867,6 +1084,7 @@ Window {
         Loader {
             id: settingsDialogLoader
             active: settingsOverlay.visible
+            focus: settingsOverlay.visible
             x: Math.round((parent.width - width) / 2)
             y: Math.round((parent.height - height) / 2)
             onLoaded: {
@@ -893,6 +1111,24 @@ Window {
                 onThemeSelected: function(tName) {
                     theme.setTheme(tName);
                 }
+            }
+        }
+    }
+
+    // =========================================================================
+    // GLASSMORPHIC THEME SETTINGS MODAL (TRANSPARENT + LIVE BLUR + LIQUID CARDS)
+    // =========================================================================
+    Loader {
+        id: themeSettingsLoader
+        anchors.fill: parent
+        z: 225
+        active: mainWindow.themeSettingsVisible
+        sourceComponent: ThemeSettingsModal {
+            blurTargetItem: rootWindowFrame
+            appTheme: theme
+            onCloseRequested: mainWindow.themeSettingsVisible = false
+            onThemeSelected: function(tName) {
+                theme.setTheme(tName);
             }
         }
     }
@@ -964,6 +1200,7 @@ Window {
     Instantiator {
         model: (typeof extensionManager !== "undefined" && extensionManager && extensionManager.registeredShortcuts) ? extensionManager.registeredShortcuts : []
         delegate: Shortcut {
+            enabled: !mainWindow.suppressGlobalShortcuts
             sequence: modelData
             context: Qt.ApplicationShortcut
             onActivated: {
@@ -984,22 +1221,113 @@ Window {
         }
     }
 
+    // =========================================================================
+    // COMPACT FROSTED POPOVER FOR EDIT / VIEW / RUN
+    // =========================================================================
+    TopMenuPopover {
+        id: topMenuPopover
+        anchors.fill: parent
+        z: 228
+        appTheme: theme
+        topMargin: appHeader.height + 8
+        explorerVisible: mainWindow.explorerVisible
+        terminalVisible: mainWindow.terminalVisible
+        aiVisible: mainWindow.aiVisible
+        musicVisible: mainWindow.musicVisible
+        zenMode: mainWindow.zenMode || mainWindow.editorMaximized
+
+        onActionTriggered: function(actionId) {
+            appHeader.dispatchMenuAction(actionId);
+        }
+    }
+
+    // =========================================================================
+    // FILE LAUNCHER HUB OVERLAY (Lazy-loaded so blur FBO isn't allocated at startup)
+    // =========================================================================
+    Item {
+        id: fileLauncherOverlay
+        anchors.fill: parent
+        z: 230
+        property bool _open: false
+        visible: _open
+
+        function open() {
+            fileLauncherOverlay._open = true;
+            if (fileLauncherLoader.item && fileLauncherLoader.item.open) {
+                fileLauncherLoader.item.open();
+            }
+        }
+        function close() {
+            if (fileLauncherLoader.item && fileLauncherLoader.item.close) {
+                fileLauncherLoader.item.close();
+            }
+            fileLauncherOverlay._open = false;
+        }
+
+        Loader {
+            id: fileLauncherLoader
+            anchors.fill: parent
+            active: fileLauncherOverlay._open
+            onLoaded: {
+                if (item && item.open) {
+                    item.open();
+                }
+            }
+            sourceComponent: FileLauncherOverlay {
+                anchors.fill: parent
+                blurTargetItem: rootWindowFrame
+                appTheme: theme
+                onVisibleChanged: {
+                    if (!visible && fileLauncherOverlay._open) {
+                        Qt.callLater(function() {
+                            fileLauncherOverlay._open = false;
+                        });
+                    }
+                }
+                onNewFileRequested: editorArea.createNewFile()
+                onOpenFileRequested: openFileDialog.open()
+                onOpenFolderRequested: openFolderDialog.open()
+                onOpenRecentRequested: function(folderPath) { mainWindow.openWorkspaceFolder(folderPath); }
+                onSaveRequested: {
+                    var s = editorArea.saveCurrentFile();
+                    if (!s) saveAsDialog.open();
+                }
+                onSaveAsRequested: {
+                    if (editorArea.currentTab && editorArea.currentTab.isWhiteboard) {
+                        editorArea.openWhiteboardSaveDialog();
+                    } else {
+                        saveAsDialog.open();
+                    }
+                }
+                onCloseTabRequested: editorArea.closeActiveTab()
+                onToggleWhiteboardRequested: editorArea.openWhiteboardTab()
+            }
+        }
+    }
+
     // Dynamic Particle Effects Emitter Overlay
     ParticleEmitterOverlay {
         id: particleEmitterOverlay
         anchors.fill: parent
     }
 
-    // Process Profiler & LSP Debugger Dialog
-    ProcessProfilerDialog {
-        id: profilerDialog
+    // Process Profiler & LSP Debugger Dialog (Lazy-loaded)
+    Loader {
+        id: profilerDialogLoader
+        active: mainWindow._profilerEverOpened
+        sourceComponent: ProcessProfilerDialog {
+            visible: true
+            onVisibleChanged: {
+                if (!visible) mainWindow._profilerEverOpened = false;
+            }
+        }
     }
 
     // Ctrl+Shift+M: Toggle Process Profiler & LSP Debugger
     Shortcut {
         sequence: "Ctrl+Shift+M"
         context: Qt.ApplicationShortcut
-        onActivated: profilerDialog.visible = !profilerDialog.visible
+        onActivated: mainWindow.toggleProfiler()
     }
 
 
@@ -1061,7 +1389,10 @@ Window {
     }
 
     function toggleProfiler() {
-        profilerDialog.visible = !profilerDialog.visible;
+        mainWindow._profilerEverOpened = !mainWindow._profilerEverOpened;
+        if (profilerDialogLoader.item) {
+            profilerDialogLoader.item.visible = mainWindow._profilerEverOpened;
+        }
     }
 
     // =========================================================================

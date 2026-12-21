@@ -121,6 +121,13 @@ class SmartEngine:
 
     def create_session(self, context: dict, maximum_commands: int = 10) -> RecoverySession:
         """Initializes and registers a new authoritative RecoverySession."""
+        # Bound session history so long-lived IDE instances don't accumulate old sessions (MEM-008)
+        if len(self._sessions) >= 32:
+            for sid in list(self._sessions.keys()):
+                if len(self._sessions) < 24:
+                    break
+                if sid != self._active_session_id:
+                    self._sessions.pop(sid, None)
         session_id = f"rec_{int(time.time()*1000)%1000000}_{len(self._sessions)+1}"
         session = RecoverySession(session_id, context, maximum_commands=maximum_commands)
         self._sessions[session_id] = session
@@ -155,31 +162,9 @@ class SmartEngine:
             except Exception as ex:
                 return False, "", str(ex)
 
-        try:
-            from PySide6.QtCore import QCoreApplication, QThread
-            app = QCoreApplication.instance()
-            is_main = (QThread.currentThread() == app.thread()) if app else False
-        except Exception:
-            app = None
-            is_main = False
-
-        if not app or not is_main:
-            return _execute_query()
-
-        # On Qt main thread: run query in background thread while pumping GUI events
-        # so windows never freeze, spinners animate, and Windows never marks app as "Not Responding"
-        res_holder = [None]
-        def _bg_worker():
-            res_holder[0] = _execute_query()
-
-        t = threading.Thread(target=_bg_worker, daemon=True)
-        t.start()
-
-        while t.is_alive():
-            app.processEvents()
-            t.join(timeout=0.03)
-
-        return res_holder[0] if res_holder[0] is not None else (False, "", "AI query aborted")
+        # Execute directly on the calling thread; QML invokes SmartEngine asynchronously
+        # from background worker threads so the Qt GUI thread never blocks or nests event loops.
+        return _execute_query()
 
     def resolve_context(self, context: dict) -> dict:
         """
@@ -542,27 +527,8 @@ class SmartEngine:
             if hasattr(self.extension_manager, "recoveryPlanUpdated"):
                 self.extension_manager.recoveryPlanUpdated.emit(session.to_dict())
 
-        # Execute through ActionRegistry
-        try:
-            from PySide6.QtCore import QCoreApplication, QThread
-            app = QCoreApplication.instance()
-            is_main = (QThread.currentThread() == app.thread()) if app else False
-        except Exception:
-            app = None
-            is_main = False
-
-        if app and is_main:
-            holder = [None]
-            def _exec_bg():
-                holder[0] = self.action_registry.execute_action(action, session.context)
-            t = threading.Thread(target=_exec_bg, daemon=True)
-            t.start()
-            while t.is_alive():
-                app.processEvents()
-                t.join(timeout=0.03)
-            success, stdout, stderr, exit_code = holder[0] if holder[0] else (False, "", "Execution cancelled", 1)
-        else:
-            success, stdout, stderr, exit_code = self.action_registry.execute_action(action, session.context)
+        # Execute directly via ActionRegistry (no nested app.processEvents() re-entrancy)
+        success, stdout, stderr, exit_code = self.action_registry.execute_action(action, session.context)
 
         action.exit_code = exit_code
         action.stdout = stdout or ""

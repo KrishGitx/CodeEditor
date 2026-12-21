@@ -443,10 +443,18 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                         }
 
+                        Timer {
+                            id: searchDebounceTimer
+                            interval: 80
+                            repeat: false
+                            onTriggered: root.updateFileList(searchInput.text)
+                        }
+
                         onTextChanged: {
                             if (text.startsWith(":") || text.startsWith(">")) {
                                 var rem = text.substring(1).trim();
                                 if (/^\d+$/.test(rem)) {
+                                    searchDebounceTimer.stop();
                                     root.mode = "goto";
                                     var lNum = parseInt(rem, 10);
                                     if (!isNaN(lNum) && lNum > 0) {
@@ -455,11 +463,16 @@ Item {
                                     root.filesList = [];
                                 } else {
                                     root.mode = "commands";
-                                    root.updateFileList(text);
+                                    searchDebounceTimer.restart();
                                 }
                             } else {
                                 root.mode = "files";
-                                root.updateFileList(text);
+                                if (!text) {
+                                    searchDebounceTimer.stop();
+                                    root.updateFileList(text);
+                                } else {
+                                    searchDebounceTimer.restart();
+                                }
                             }
                         }
 

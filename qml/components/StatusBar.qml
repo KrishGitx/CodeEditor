@@ -169,9 +169,11 @@ Rectangle {
                     property real phase: 0.0
                     property bool isPlaying: typeof musicPlayer !== "undefined" && musicPlayer && musicPlayer.playbackState === "playing"
 
+                    onIsPlayingChanged: miniEqCanvas.requestPaint()
+
                     Timer {
                         interval: 50
-                        running: miniEqCanvas.isPlaying
+                        running: miniEqCanvas.isPlaying && miniEqCanvas.visible && Qt.application.state === Qt.ApplicationActive
                         repeat: true
                         onTriggered: {
                             miniEqCanvas.phase += 0.25;
@@ -237,14 +239,10 @@ Rectangle {
 
             property var pStats: (typeof lspManager !== "undefined" && lspManager) ? lspManager.get_profiler_stats() : null
 
-            Timer {
-                interval: 2000
-                running: true
-                repeat: true
-                onTriggered: {
-                    if (typeof lspManager !== "undefined" && lspManager) {
-                        profilerPill.pStats = lspManager.get_profiler_stats();
-                    }
+            Connections {
+                target: (typeof lspManager !== "undefined" && lspManager) ? lspManager : null
+                function onProfilerStatsUpdated(stats) {
+                    profilerPill.pStats = stats;
                 }
             }
 

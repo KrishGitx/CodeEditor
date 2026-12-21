@@ -1,4 +1,5 @@
 from ytmusicapi import YTMusic
+import collections
 import subprocess
 import sys
 import os
@@ -16,23 +17,30 @@ from PySide6.QtCore import (
     Signal,
     Property,
     QIODevice,
-    QByteArray
+    QByteArray,
+    Qt,
+    QThread,
 )
 
 from PySide6.QtMultimedia import (
     QAudio,
-    QMediaPlayer,
-    QAudioOutput,
     QAudioSink,
     QAudioFormat
 )
 
 
 class AudioBuffer(QIODevice):
+    _feedReady = Signal()
+
     def __init__(self):
         super().__init__()
         self.buffer = bytearray()
         self.lock = threading.Lock()
+        self._feedReady.connect(self._emit_ready_read, Qt.QueuedConnection)
+
+    @Slot()
+    def _emit_ready_read(self):
+        self.readyRead.emit()
 
     def start(self):
         self.open(QIODevice.ReadOnly)
@@ -40,7 +48,10 @@ class AudioBuffer(QIODevice):
     def feed(self, data):
         with self.lock:
             self.buffer.extend(data)
-        self.readyRead.emit()
+        if QThread.currentThread() == self.thread():
+            self.readyRead.emit()
+        else:
+            self._feedReady.emit()
 
     def readData(self, maxlen):
         with self.lock:
@@ -82,18 +93,14 @@ class MusicPlayer(QObject):
     similarSongReady = Signal(dict)
     audioStalledChanged = Signal(bool)
     _req_start_sink = Signal()
+    _req_emit_metadata = Signal(str, str, str, int, str)
 
     def __init__(self):
         super().__init__()
-        try:
-            self.yt = YTMusic()
-        except Exception:
-            self.yt = None
-
-        self.audio = QAudioOutput()
-        self.player = QMediaPlayer()
-        self.player.setAudioOutput(self.audio)
-        self.audio.setVolume(0.8)
+        self._yt_lock = threading.RLock()
+        self._cache_lock = threading.Lock()
+        self._shutting_down = False
+        self.yt = None
 
         self._volume = 0.8
         self._playback_state = "stopped"
@@ -105,36 +112,111 @@ class MusicPlayer(QObject):
 
         self._audio_sink = None
         self._audio_device = None
+        self._sink_state_cb = None
+        self._proc_lock = threading.Lock()
         self._download_process = None
+        self._yt_pipe_proc = None
+        self._extract_proc = None
         self._stream_thread = None
         self._stream_finished_buffering = False
         self._audio_stalled = False
-        self._song_cache = {}
+        self._stream_gen = 0
+        self._play_started_at = 0.0
+        self._paused_at = 0.0
+        self._resumed_after_long_pause = False
+        self._song_finished_emitted = False
+        self._song_cache = collections.OrderedDict()
         self._req_start_sink.connect(self._do_start_sink)
+        self._req_emit_metadata.connect(self._do_emit_metadata)
 
         # Liked Songs Storage (~/.dgx/liked_songs.json)
         self._liked_file = os.path.join(os.path.expanduser("~"), ".dgx", "liked_songs.json")
         os.makedirs(os.path.dirname(self._liked_file), exist_ok=True)
+        self._liked_ids = set()
         self._liked_songs = self._load_liked_songs()
+        self._liked_ids = {s.get("videoId") for s in self._liked_songs if isinstance(s, dict) and s.get("videoId")}
 
         # Playlists Storage (~/.dgx/playlists.json)
         self._playlists_file = os.path.join(os.path.expanduser("~"), ".dgx", "playlists.json")
         self._playlists = self._load_playlists()
 
-        # Similar Songs Recommendation Cache & Queue
+        # Similar Songs Recommendation Cache & Queue (bounded history: MEM-003)
         self._similar_queue = []
         self._similar_history = set()
+        self._similar_history_order = collections.deque()
+
+    def _add_similar_history(self, vid: str):
+        if not vid or vid in self._similar_history:
+            return
+        self._similar_history.add(vid)
+        self._similar_history_order.append(vid)
+        while len(self._similar_history_order) > 250:
+            old = self._similar_history_order.popleft()
+            self._similar_history.discard(old)
+
+    @staticmethod
+    def _kill_proc(proc):
+        if proc is None:
+            return
+        try:
+            if proc.poll() is None:
+                proc.kill()
+                try:
+                    proc.wait(timeout=0.5)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        for s in (getattr(proc, "stdin", None), getattr(proc, "stdout", None), getattr(proc, "stderr", None)):
+            if s is not None:
+                try:
+                    s.close()
+                except Exception:
+                    pass
+
+    def _run_tracked_cmd(self, cmd, timeout=15, my_gen=None):
+        if self._shutting_down or (my_gen is not None and self._stream_gen != my_gen):
+            return None
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=creationflags,
+        )
+        with self._proc_lock:
+            self._extract_proc = proc
+        try:
+            out, _ = proc.communicate(timeout=timeout)
+            if self._shutting_down or (my_gen is not None and self._stream_gen != my_gen):
+                return None
+            return (proc.returncode, out or "")
+        except subprocess.TimeoutExpired:
+            self._kill_proc(proc)
+            return None
+        finally:
+            with self._proc_lock:
+                if self._extract_proc is proc:
+                    self._extract_proc = None
+
+    def _get_yt(self):
+        with self._yt_lock:
+            if self.yt is None:
+                self.yt = YTMusic()
+            return self.yt
 
     def _cache_song(self, vid, item):
         if not vid or not item:
             return
-        if len(self._song_cache) >= 120:
-            try:
-                oldest = next(iter(self._song_cache))
-                self._song_cache.pop(oldest, None)
-            except Exception:
-                pass
-        self._song_cache[vid] = item
+        with self._cache_lock:
+            if vid in self._song_cache:
+                self._song_cache.move_to_end(vid)
+            elif len(self._song_cache) >= 120:
+                self._song_cache.popitem(last=False)
+            self._song_cache[vid] = item
 
     def _load_liked_songs(self) -> list:
         if os.path.isfile(self._liked_file):
@@ -144,7 +226,7 @@ class MusicPlayer(QObject):
                     if isinstance(data, list):
                         for s in data:
                             if isinstance(s, dict) and "videoId" in s:
-                                self._song_cache[s["videoId"]] = s
+                                self._cache_song(s["videoId"], s)
                         return data
             except Exception as e:
                 print("[MusicPlayer] Notice loading liked songs:", e)
@@ -167,7 +249,7 @@ class MusicPlayer(QObject):
                             if isinstance(pl, dict) and "tracks" in pl:
                                 for s in pl.get("tracks", []):
                                     if isinstance(s, dict) and "videoId" in s:
-                                        self._song_cache[s["videoId"]] = s
+                                        self._cache_song(s["videoId"], s)
                         return data
             except Exception as e:
                 print("[MusicPlayer] Notice loading playlists:", e)
@@ -231,7 +313,7 @@ class MusicPlayer(QObject):
     def is_liked(self, video_id: str) -> bool:
         if not video_id:
             return False
-        return any(s.get("videoId") == video_id for s in self._liked_songs)
+        return video_id in self._liked_ids
 
     @Slot(str, str, str, int, str, result=bool)
     def toggle_like(self, video_id: str, title: str = "", artist: str = "", duration: int = 0, cover_url: str = "") -> bool:
@@ -242,6 +324,7 @@ class MusicPlayer(QObject):
         if existing_idx is not None:
             # Unlike
             self._liked_songs.pop(existing_idx)
+            self._liked_ids.discard(video_id)
             self._save_liked_songs()
             self.likedSongsChanged.emit(self._liked_songs)
             return False
@@ -259,7 +342,8 @@ class MusicPlayer(QObject):
                 "likedAt": time.time()
             }
             self._liked_songs.insert(0, item)
-            self._song_cache[video_id] = item
+            self._liked_ids.add(video_id)
+            self._cache_song(video_id, item)
             self._save_liked_songs()
             self.likedSongsChanged.emit(self._liked_songs)
             return True
@@ -271,6 +355,7 @@ class MusicPlayer(QObject):
         before_len = len(self._liked_songs)
         self._liked_songs = [s for s in self._liked_songs if s.get("videoId") != video_id]
         if len(self._liked_songs) != before_len:
+            self._liked_ids.discard(video_id)
             self._save_liked_songs()
             self.likedSongsChanged.emit(self._liked_songs)
             return True
@@ -351,7 +436,7 @@ class MusicPlayer(QObject):
                     "coverUrl": cover_url or ""
                 }
                 tracks.append(item)
-                self._song_cache[video_id] = item
+                self._cache_song(video_id, item)
                 if not p.get("coverUrl") and cover_url:
                     p["coverUrl"] = cover_url
                 self._save_playlists()
@@ -400,9 +485,9 @@ class MusicPlayer(QObject):
 
                 # Tier 1: ytmusicapi (super-fast direct API)
                 try:
-                    if self.yt is None:
-                        self.yt = YTMusic()
-                    data = self.yt.get_playlist(pl_id, limit=200)
+                    with self._yt_lock:
+                        yt = self._get_yt()
+                        data = yt.get_playlist(pl_id, limit=200)
                     if data and isinstance(data, dict):
                         pl_name = data.get("title") or pl_name
                         for t in data.get("tracks", []):
@@ -425,7 +510,7 @@ class MusicPlayer(QObject):
                                 "coverUrl": t_cover
                             }
                             tracks.append(item)
-                            self._song_cache[vid] = item
+                            self._cache_song(vid, item)
                             if not cover_url and t_cover:
                                 cover_url = t_cover
                 except Exception as ex_tier1:
@@ -442,9 +527,9 @@ class MusicPlayer(QObject):
                             "-J",
                             f"https://www.youtube.com/playlist?list={pl_id}"
                         ]
-                        res = subprocess.run(cmd, capture_output=True, text=True, timeout=40)
-                        if res.returncode == 0 and res.stdout.strip():
-                            data = json.loads(res.stdout)
+                        res_pair = self._run_tracked_cmd(cmd, timeout=40)
+                        if res_pair and res_pair[0] == 0 and res_pair[1].strip():
+                            data = json.loads(res_pair[1])
                             if data.get("title"):
                                 pl_name = data.get("title")
                             for entry in data.get("entries", []):
@@ -466,7 +551,7 @@ class MusicPlayer(QObject):
                                     "coverUrl": t_cover
                                 }
                                 tracks.append(item)
-                                self._song_cache[vid] = item
+                                self._cache_song(vid, item)
                                 if not cover_url and t_cover:
                                     cover_url = t_cover
                     except Exception as ex_tier2:
@@ -506,15 +591,15 @@ class MusicPlayer(QObject):
         """Fetches and queues similar songs for smart autoplay after search playback."""
         if not video_id:
             return
-        self._similar_history.add(video_id)
+        self._add_similar_history(video_id)
 
         def _worker():
             try:
-                if self.yt is None:
-                    self.yt = YTMusic()
                 similar_list = []
                 try:
-                    watch = self.yt.get_watch_playlist(videoId=video_id)
+                    with self._yt_lock:
+                        yt = self._get_yt()
+                        watch = yt.get_watch_playlist(videoId=video_id)
                     tracks = watch.get("tracks", []) if isinstance(watch, dict) else []
                     for t in tracks:
                         vid = t.get("videoId")
@@ -536,7 +621,7 @@ class MusicPlayer(QObject):
                             "coverUrl": t_cover
                         }
                         similar_list.append(item)
-                        self._song_cache[vid] = item
+                        self._cache_song(vid, item)
                 except Exception as ex_watch:
                     print("[MusicPlayer] Watch playlist error:", ex_watch)
 
@@ -544,7 +629,9 @@ class MusicPlayer(QObject):
                 if not similar_list and (artist or title):
                     q = f"{artist} songs" if artist else f"{title} mix"
                     try:
-                        res = self.yt.search(q, filter="songs")
+                        with self._yt_lock:
+                            yt = self._get_yt()
+                            res = yt.search(q, filter="songs")
                         for s in res:
                             vid = s.get("videoId")
                             if not vid or vid == video_id or vid in self._similar_history:
@@ -565,7 +652,7 @@ class MusicPlayer(QObject):
                                 "coverUrl": t_cover
                             }
                             similar_list.append(item)
-                            self._song_cache[vid] = item
+                            self._cache_song(vid, item)
                     except Exception as ex_search:
                         print("[MusicPlayer] Similar search error:", ex_search)
 
@@ -590,7 +677,7 @@ class MusicPlayer(QObject):
             song = self._similar_queue.pop(idx)
             vid = song.get("videoId")
             if vid not in self._similar_history:
-                self._similar_history.add(vid)
+                self._add_similar_history(vid)
                 if len(self._similar_queue) < 3:
                     self.prepare_similar_songs(vid, song.get("title", ""), song.get("artist", ""))
                 return song
@@ -616,12 +703,12 @@ class MusicPlayer(QObject):
 
                 results = []
                 seen_ids = set(s.get("videoId") for s in liked)
-                if self.yt is None:
-                    self.yt = YTMusic()
 
                 for q in queries[:2]:
                     try:
-                        raw = self.yt.search(q, filter="songs")
+                        with self._yt_lock:
+                            yt = self._get_yt()
+                            raw = yt.search(q, filter="songs")
                         for song in raw[:6]:
                             vid = song.get("videoId", "")
                             if vid and vid not in seen_ids:
@@ -639,7 +726,7 @@ class MusicPlayer(QObject):
                                     "coverUrl": cover_url
                                 }
                                 results.append(item)
-                                self._song_cache[vid] = item
+                                self._cache_song(vid, item)
                     except Exception as ex_q:
                         print("[MusicPlayer] Recommendation search error for query:", q, ex_q)
 
@@ -672,9 +759,9 @@ class MusicPlayer(QObject):
 
         def _do_search():
             try:
-                if self.yt is None:
-                    self.yt = YTMusic()
-                results = self.yt.search(query, filter="songs")
+                with self._yt_lock:
+                    yt = self._get_yt()
+                    results = yt.search(query, filter="songs")
                 songs = []
                 for song in results:
                     title = song.get("title", "Unknown Title")
@@ -694,7 +781,7 @@ class MusicPlayer(QObject):
                             "coverUrl": cover_url
                         }
                         songs.append(item)
-                        self._song_cache[vid] = item
+                        self._cache_song(vid, item)
 
                 self.searchResults.emit(songs)
             except Exception as e:
@@ -705,26 +792,125 @@ class MusicPlayer(QObject):
         t = threading.Thread(target=_do_search, daemon=True)
         t.start()
 
+    @Slot(str, str, str, int, str)
+    def play_song_with_metadata(self, videoId, title="", artist="", duration=0, cover_url=""):
+        if videoId and (title or artist or cover_url):
+            with self._cache_lock:
+                existing = dict(self._song_cache.get(videoId) or {})
+            if title and not title.startswith("Track ") and title != "Track":
+                existing["title"] = title
+            if artist and artist not in ("YouTube Music", "Artist"):
+                existing["artist"] = artist
+            if duration and duration > 0:
+                existing["duration"] = int(duration)
+            if cover_url and "yt3.googleusercontent.com" not in cover_url:
+                existing["coverUrl"] = cover_url
+            self._cache_song(videoId, existing)
+        self.play_song(videoId)
+
+    @Slot(str, str, str, int, str)
+    def _do_emit_metadata(self, videoId: str, title: str, artist: str, dur: int, cover: str):
+        if self._current_video != videoId:
+            return
+        if title:
+            self._current_title = title
+        if artist:
+            self._current_artist = artist
+        if dur > 0:
+            self._current_duration = dur
+        if cover:
+            self._current_cover_url = cover
+        self.currentSongChanged.emit(self._current_title, self._current_artist, videoId, self._current_duration)
+        self.coverUrlChanged.emit(self._current_cover_url)
+
+    def _fetch_song_metadata(self, videoId: str):
+        title = ""
+        artist = ""
+        dur = 0
+        cover = ""
+        try:
+            yt = self._get_yt()
+            if yt:
+                data = yt.get_song(videoId)
+                vd = (data or {}).get("videoDetails", {}) if isinstance(data, dict) else {}
+                title = vd.get("title") or ""
+                artist = vd.get("author") or ""
+                dur = int(vd.get("lengthSeconds") or 0)
+                thumbs = ((vd.get("thumbnail") or {}).get("thumbnails") or [])
+                cover = thumbs[-1].get("url", "") if thumbs else ""
+        except Exception:
+            pass
+
+        if not title or not cover:
+            try:
+                import urllib.request
+                oembed_url = f"https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v={videoId}&format=json"
+                req = urllib.request.Request(oembed_url, headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    oe = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                if not title:
+                    title = oe.get("title") or ""
+                if not artist:
+                    artist = oe.get("author_name") or ""
+                if not cover:
+                    cover = oe.get("thumbnail_url") or ""
+            except Exception:
+                pass
+
+        if not cover and videoId:
+            cover = f"https://i.ytimg.com/vi/{videoId}/hqdefault.jpg"
+
+        if title or artist or cover:
+            with self._cache_lock:
+                existing = dict(self._song_cache.get(videoId) or {})
+            if title:
+                existing["title"] = title
+            if artist:
+                existing["artist"] = artist
+            if dur > 0:
+                existing["duration"] = dur
+            if cover:
+                existing["coverUrl"] = cover
+            self._cache_song(videoId, existing)
+            self._req_emit_metadata.emit(videoId, title, artist, dur, cover)
+
     @Slot(str)
     def play_song(self, videoId):
+        now = time.time()
+        if videoId and videoId == self._current_video and self._playback_state == "loading" and (now - getattr(self, "_play_started_at", 0.0)) < 0.8:
+            return
         self._stop_stream()
+        self._stream_gen += 1
+        my_gen = self._stream_gen
+        self._play_started_at = now
+        self._paused_at = 0.0
+        self._resumed_after_long_pause = False
+        self._song_finished_emitted = False
         self._current_video = videoId
 
         # Update metadata and cover URL if available in cache
-        if videoId in self._song_cache:
-            song = self._song_cache[videoId]
-            self._current_title = song.get("title", "Streaming Track")
-            self._current_artist = song.get("artist", "Artist")
-            self._current_duration = song.get("duration", 210)
-            self._current_cover_url = song.get("coverUrl", "")
+        with self._cache_lock:
+            song = self._song_cache.get(videoId)
+        fallback_cover = f"https://i.ytimg.com/vi/{videoId}/hqdefault.jpg" if videoId else ""
+        needs_meta_fetch = False
+        if song:
+            self._current_title = song.get("title") or f"Track {videoId[:8]}"
+            self._current_artist = song.get("artist") or "YouTube Music"
+            self._current_duration = song.get("duration") or 210
+            self._current_cover_url = song.get("coverUrl") or fallback_cover
+            if self._current_title.startswith("Track ") or not song.get("coverUrl"):
+                needs_meta_fetch = True
         else:
             self._current_title = f"Track {videoId[:8]}"
             self._current_artist = "YouTube Music"
             self._current_duration = 210
-            self._current_cover_url = ""
+            self._current_cover_url = fallback_cover
+            needs_meta_fetch = True
 
         self.currentSongChanged.emit(self._current_title, self._current_artist, videoId, self._current_duration)
         self.coverUrlChanged.emit(self._current_cover_url)
+        if needs_meta_fetch and videoId:
+            threading.Thread(target=self._fetch_song_metadata, args=(videoId,), daemon=True).start()
         self._set_state("loading")
         print("Loading song:", videoId, "Duration:", self._current_duration, "Cover:", self._current_cover_url)
 
@@ -747,6 +933,8 @@ class MusicPlayer(QObject):
         self._set_stalled(False)
 
         def _on_sink_state_changed(state):
+            if self._stream_gen != my_gen:
+                return
             state_name = getattr(state, "name", str(state))
             bytes_left = self._audio_device.bytesAvailable() if self._audio_device else 0
             if state_name == "IdleState":
@@ -758,7 +946,8 @@ class MusicPlayer(QObject):
                     self._req_start_sink.emit()
                 elif getattr(self, "_stream_finished_buffering", False):
                     # Both stream finished and audio buffer is completely drained
-                    if self._current_video == videoId:
+                    if self._current_video == videoId and not self._song_finished_emitted:
+                        self._song_finished_emitted = True
                         print("[MusicPlayer] Song completed naturally:", videoId)
                         self._set_stalled(False)
                         self._set_state("stopped")
@@ -772,12 +961,13 @@ class MusicPlayer(QObject):
             elif state_name == "StoppedState":
                 self._set_stalled(False)
 
+        self._sink_state_cb = _on_sink_state_changed
         self._audio_sink.stateChanged.connect(_on_sink_state_changed)
 
         # Start network/FFmpeg stream thread
         self._stream_thread = threading.Thread(
             target=self._stream_song,
-            args=(videoId,),
+            args=(videoId, my_gen),
             daemon=True
         )
         self._stream_thread.start()
@@ -834,13 +1024,17 @@ class MusicPlayer(QObject):
 
         return installed
 
-    def _extract_stream_url(self, url):
+    def _extract_stream_url(self, url, my_gen=None):
         # 1. Android / Mobile client extraction (Primary fast path)
         for client in ["android", "ios", "tv_embedded"]:
+            if self._shutting_down or (my_gen is not None and self._stream_gen != my_gen):
+                return None
             cmd_client = [
                 sys.executable,
                 "-m",
                 "yt_dlp",
+                "-f",
+                "bestaudio/140/ba",
                 "-g",
                 "--no-playlist",
                 "--extractor-args",
@@ -848,14 +1042,18 @@ class MusicPlayer(QObject):
                 url
             ]
             try:
-                res = subprocess.run(cmd_client, capture_output=True, text=True, timeout=15)
-                if res.returncode == 0 and res.stdout.strip():
-                    print("Android client succeeded" if client == "android" else f"{client.capitalize()} client succeeded")
-                    return res.stdout.strip()
+                res_pair = self._run_tracked_cmd(cmd_client, timeout=15, my_gen=my_gen)
+                if res_pair and res_pair[0] == 0:
+                    lines = [ln.strip() for ln in res_pair[1].splitlines() if ln.strip()]
+                    if lines:
+                        print("Android client succeeded" if client == "android" else f"{client.capitalize()} client succeeded")
+                        return lines[-1]
             except Exception:
                 pass
 
         # 2. Normal extraction fallback
+        if self._shutting_down or (my_gen is not None and self._stream_gen != my_gen):
+            return None
         print("Android client failed -> trying normal extraction")
         cmd_normal = [
             sys.executable,
@@ -868,18 +1066,24 @@ class MusicPlayer(QObject):
             url
         ]
         try:
-            res = subprocess.run(cmd_normal, capture_output=True, text=True, timeout=20)
-            if res.returncode == 0 and res.stdout.strip():
-                print("Normal extraction succeeded")
-                return res.stdout.strip()
+            res_pair = self._run_tracked_cmd(cmd_normal, timeout=20, my_gen=my_gen)
+            if res_pair and res_pair[0] == 0:
+                lines = [ln.strip() for ln in res_pair[1].splitlines() if ln.strip()]
+                if lines:
+                    print("Normal extraction succeeded")
+                    return lines[-1]
         except Exception:
             pass
 
         # 3. Browser cookies fallback
+        if self._shutting_down or (my_gen is not None and self._stream_gen != my_gen):
+            return None
         print("Normal extraction failed -> trying browser cookies")
         browsers = self._get_installed_browsers()
 
         for b in browsers:
+            if self._shutting_down or (my_gen is not None and self._stream_gen != my_gen):
+                return None
             name = b.capitalize()
             print(f"Trying {name}...")
             cmd_browser = [
@@ -895,18 +1099,21 @@ class MusicPlayer(QObject):
                 url
             ]
             try:
-                res = subprocess.run(cmd_browser, capture_output=True, text=True, timeout=15)
-                if res.returncode == 0 and res.stdout.strip():
-                    print(f"{name} succeeded")
-                    return res.stdout.strip()
-                else:
-                    print(f"{name} failed")
+                res_pair = self._run_tracked_cmd(cmd_browser, timeout=15, my_gen=my_gen)
+                if res_pair and res_pair[0] == 0:
+                    lines = [ln.strip() for ln in res_pair[1].splitlines() if ln.strip()]
+                    if lines:
+                        print(f"{name} succeeded")
+                        return lines[-1]
+                print(f"{name} failed")
             except Exception:
                 print(f"{name} failed")
 
         return None
 
-    def _stream_song(self, videoId):
+    def _stream_song(self, videoId, my_gen=None):
+        if my_gen is None:
+            my_gen = self._stream_gen
         actual_id = videoId
         if videoId.startswith("demo_"):
             demo_map = {
@@ -921,102 +1128,184 @@ class MusicPlayer(QObject):
         print("Getting audio stream for:", url)
 
         try:
-            stream_url = self._extract_stream_url(url)
-            if not stream_url or self._current_video != videoId:
-                print("No stream URL returned after all fallbacks")
-                self._set_state("stopped")
+            stream_url = self._extract_stream_url(url, my_gen=my_gen)
+            if not stream_url and self._stream_gen == my_gen and self._current_video == videoId:
+                time.sleep(0.3)
+                stream_url = self._extract_stream_url(url, my_gen=my_gen)
+            if not stream_url or self._stream_gen != my_gen or self._current_video != videoId:
+                if self._stream_gen == my_gen and self._current_video == videoId:
+                    print("No stream URL returned after all fallbacks")
+                    self._set_state("stopped")
                 return
 
-            self._download_process = subprocess.Popen(
-                [
-                    "ffmpeg",
-                    "-hide_banner",
-                    "-loglevel",
-                    "error",
-                    "-i",
-                    stream_url,
-                    "-vn",
-                    "-f",
-                    "s16le",
-                    "-acodec",
-                    "pcm_s16le",
-                    "-ar",
-                    "48000",
-                    "-ac",
-                    "2",
-                    "pipe:1"
-                ],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE
-            )
+            with self._proc_lock:
+                self._download_process = subprocess.Popen(
+                    [
+                        "ffmpeg",
+                        "-hide_banner",
+                        "-loglevel",
+                        "error",
+                        "-reconnect",
+                        "1",
+                        "-reconnect_streamed",
+                        "1",
+                        "-reconnect_delay_max",
+                        "5",
+                        "-i",
+                        stream_url,
+                        "-vn",
+                        "-f",
+                        "s16le",
+                        "-acodec",
+                        "pcm_s16le",
+                        "-ar",
+                        "48000",
+                        "-ac",
+                        "2",
+                        "pipe:1"
+                    ],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL
+                )
 
             print("Streaming audio chunks...")
             started_playback = False
             prebuffer_target = 288000  # 1.5 seconds of 48kHz 16-bit stereo PCM before opening audio sink
 
             MAX_LOOKAHEAD_BYTES = 1_500_000  # ~8s buffer limit, drops RAM by ~50-200MB per track
+            total_bytes_streamed = 0
 
-            while True:
-                if self._current_video != videoId or self._playback_state == "stopped":
-                    break
+            def _pump_ffmpeg_stdout():
+                nonlocal started_playback, total_bytes_streamed
+                while True:
+                    if self._stream_gen != my_gen or self._current_video != videoId or self._playback_state == "stopped":
+                        break
 
-                if self._playback_state == "paused":
-                    threading.Event().wait(0.1)
-                    continue
+                    if self._playback_state == "paused":
+                        threading.Event().wait(0.1)
+                        continue
 
-                if not self._download_process or not self._download_process.stdout:
-                    break
+                    if not self._download_process or not self._download_process.stdout:
+                        break
 
-                # Memory optimization: pause reading from ffmpeg if lookahead buffer has plenty of audio
-                if self._audio_device and self._audio_device.bytesAvailable() >= MAX_LOOKAHEAD_BYTES:
-                    threading.Event().wait(0.06)
-                    continue
+                    # Memory optimization: pause reading from ffmpeg if lookahead buffer has plenty of audio
+                    if self._audio_device and self._audio_device.bytesAvailable() >= MAX_LOOKAHEAD_BYTES:
+                        threading.Event().wait(0.06)
+                        continue
 
-                data = self._download_process.stdout.read(8192)
-                if not data:
-                    break
+                    data = self._download_process.stdout.read(8192)
+                    if not data:
+                        break
 
-                if self._audio_device:
-                    self._audio_device.feed(data)
+                    total_bytes_streamed += len(data)
+                    if self._audio_device:
+                        self._audio_device.feed(data)
 
-                # Pre-buffer check before starting hardware sink
-                if not started_playback:
-                    current_bytes = self._audio_device.bytesAvailable() if self._audio_device else 0
-                    if current_bytes >= prebuffer_target:
-                        started_playback = True
-                        self._set_state("playing")
-                        self._set_stalled(False)
-                        self._req_start_sink.emit()
-                elif self._audio_stalled:
-                    # If previously stalled waiting for stream chunks, resume once 0.5s buffered
-                    current_bytes = self._audio_device.bytesAvailable() if self._audio_device else 0
-                    if current_bytes >= 96000:
-                        self._set_stalled(False)
-                        self._req_start_sink.emit()
+                    # Pre-buffer check before starting hardware sink
+                    if not started_playback:
+                        current_bytes = self._audio_device.bytesAvailable() if self._audio_device else 0
+                        if current_bytes >= prebuffer_target:
+                            started_playback = True
+                            self._set_state("playing")
+                            self._set_stalled(False)
+                            self._req_start_sink.emit()
+                    elif self._audio_stalled:
+                        # If previously stalled waiting for stream chunks, resume once 0.5s buffered
+                        current_bytes = self._audio_device.bytesAvailable() if self._audio_device else 0
+                        if current_bytes >= 96000:
+                            self._set_stalled(False)
+                            self._req_start_sink.emit()
+
+            _pump_ffmpeg_stdout()
+
+            # Fallback: if direct stream_url yielded 0 bytes (e.g. 403/header-gated URL), pipe yt-dlp directly into ffmpeg
+            if total_bytes_streamed == 0 and self._stream_gen == my_gen and self._current_video == videoId and self._playback_state != "stopped":
+                print("[MusicPlayer] Direct stream yielded 0 bytes, falling back to yt-dlp pipe...")
+                self._kill_proc(self._download_process)
+                yt_proc = subprocess.Popen(
+                    [sys.executable, "-m", "yt_dlp", "-f", "bestaudio/140/ba", "-o", "-", "--no-playlist", url],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL
+                )
+                with self._proc_lock:
+                    self._yt_pipe_proc = yt_proc
+                    self._download_process = subprocess.Popen(
+                        [
+                            "ffmpeg", "-hide_banner", "-loglevel", "error",
+                            "-i", "pipe:0", "-vn", "-f", "s16le", "-acodec", "pcm_s16le",
+                            "-ar", "48000", "-ac", "2", "pipe:1"
+                        ],
+                        stdin=yt_proc.stdout,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.DEVNULL
+                    )
+                if yt_proc.stdout:
+                    yt_proc.stdout.close()
+                _pump_ffmpeg_stdout()
+                with self._proc_lock:
+                    if self._yt_pipe_proc is yt_proc:
+                        self._yt_pipe_proc = None
+                self._kill_proc(yt_proc)
+
+            # Reconnect at current offset if stream dropped/expired after a long pause (or mid-stream HTTP error)
+            if total_bytes_streamed > 0 and self._stream_gen == my_gen and self._current_video == videoId and self._playback_state != "stopped":
+                rc = self._download_process.poll() if self._download_process else 0
+                if self._resumed_after_long_pause or (rc not in (0, None)):
+                    self._resumed_after_long_pause = False
+                    elapsed_sec = max(0.0, total_bytes_streamed / 192000.0)
+                    print(f"[MusicPlayer] Stream interrupted/expired after {elapsed_sec:.1f}s - refreshing URL and resuming...")
+                    fresh_url = self._extract_stream_url(url, my_gen=my_gen)
+                    if fresh_url and self._stream_gen == my_gen and self._current_video == videoId and self._playback_state != "stopped":
+                        self._kill_proc(self._download_process)
+                        with self._proc_lock:
+                            self._download_process = subprocess.Popen(
+                                [
+                                    "ffmpeg", "-hide_banner", "-loglevel", "error",
+                                    "-ss", f"{elapsed_sec:.2f}",
+                                    "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5",
+                                    "-i", fresh_url, "-vn", "-f", "s16le", "-acodec", "pcm_s16le",
+                                    "-ar", "48000", "-ac", "2", "pipe:1"
+                                ],
+                                stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL
+                            )
+                        _pump_ffmpeg_stdout()
+
+            if self._stream_gen != my_gen or self._current_video != videoId:
+                return
+
+            if total_bytes_streamed == 0:
+                print("[MusicPlayer] Stream failed with 0 bytes for:", videoId)
+                self._set_stalled(False)
+                self._set_state("stopped")
+                return
 
             # If stream reached EOF before prebuffer target (e.g. very short audio file)
-            if not started_playback and self._current_video == videoId and self._playback_state != "stopped":
+            if not started_playback and self._playback_state != "stopped":
                 started_playback = True
                 self._set_state("playing")
                 self._set_stalled(False)
                 self._req_start_sink.emit()
 
             print("Stream finished buffering for:", videoId)
-            if self._current_video == videoId and self._playback_state != "stopped":
+            if self._playback_state != "stopped":
                 self._stream_finished_buffering = True
                 # If audio buffer is already completely drained and sink is idle, complete now
-                if self._audio_device and self._audio_device.bytesAvailable() == 0:
+                if self._audio_device and self._audio_device.bytesAvailable() == 0 and not self._song_finished_emitted:
+                    self._song_finished_emitted = True
                     self._set_stalled(False)
                     self._set_state("stopped")
                     self.songFinished.emit(videoId)
         except Exception as e:
             print("Streaming error:", e)
-            self._set_stalled(False)
-            self._set_state("stopped")
+            if self._stream_gen == my_gen and self._current_video == videoId:
+                self._set_stalled(False)
+                self._set_state("stopped")
 
     @Slot()
     def pause(self):
         if self._playback_state == "playing":
+            self._paused_at = time.time()
             if self._audio_sink:
                 self._audio_sink.suspend()
             self._set_stalled(False)
@@ -1025,6 +1314,9 @@ class MusicPlayer(QObject):
     @Slot()
     def resume(self):
         if self._playback_state == "paused":
+            if self._paused_at and (time.time() - self._paused_at) > 60.0:
+                self._resumed_after_long_pause = True
+            self._paused_at = 0.0
             if self._audio_sink:
                 self._audio_sink.resume()
             self._set_stalled(False)
@@ -1047,27 +1339,57 @@ class MusicPlayer(QObject):
         self._set_state("stopped")
 
     def _stop_stream(self):
+        self._stream_gen += 1
         self._set_stalled(False)
         if self._current_video:
             self._last_video = self._current_video
         self._current_video = None
-        if self._download_process:
-            try:
-                self._download_process.kill()
-            except Exception:
-                pass
+
+        with self._proc_lock:
+            dl_proc = self._download_process
             self._download_process = None
-        if self._audio_device:
-            self._audio_device.clear()
+            yt_proc = self._yt_pipe_proc
+            self._yt_pipe_proc = None
+            ex_proc = self._extract_proc
+            self._extract_proc = None
+        self._kill_proc(dl_proc)
+        self._kill_proc(yt_proc)
+        self._kill_proc(ex_proc)
 
-        if self._audio_sink:
+        sink = self._audio_sink
+        cb = self._sink_state_cb
+        self._audio_sink = None
+        self._sink_state_cb = None
+        if sink is not None:
+            if cb is not None:
+                try:
+                    sink.stateChanged.disconnect(cb)
+                except Exception:
+                    pass
             try:
-                self._audio_sink.stop()
+                sink.stop()
             except Exception:
                 pass
-            self._audio_sink = None
+            try:
+                sink.deleteLater()
+            except Exception:
+                pass
 
+        dev = self._audio_device
         self._audio_device = None
+        if dev is not None:
+            try:
+                dev.clear()
+            except Exception:
+                pass
+            try:
+                dev.close()
+            except Exception:
+                pass
+            try:
+                dev.deleteLater()
+            except Exception:
+                pass
 
     def _set_state(self, new_state):
         if self._playback_state != new_state:
@@ -1077,7 +1399,6 @@ class MusicPlayer(QObject):
     @Slot(float)
     def volume_change(self, value):
         self._volume = max(0.0, min(1.0, float(value)))
-        self.audio.setVolume(self._volume)
         if self._audio_sink:
             self._audio_sink.setVolume(self._volume)
         self.volumeChanged.emit(self._volume)
@@ -1085,3 +1406,14 @@ class MusicPlayer(QObject):
     @Slot(float)
     def set_volume(self, value):
         self.volume_change(value)
+
+    def shutdown(self):
+        self._shutting_down = True
+        try:
+            self._stop_stream()
+            self._set_state("stopped")
+        except Exception:
+            pass
+        t = getattr(self, "_stream_thread", None)
+        if t is not None and t.is_alive():
+            t.join(timeout=1.0)

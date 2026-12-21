@@ -1,0 +1,344 @@
+{
+  "dgx.unity": {
+    "id": "dgx.unity",
+    "name": "Unity Tools",
+    "version": "1.0.0",
+    "description": "Unity C# IntelliSense, PackageCache & Managed XML indexing, and UnityShadow Roslyn diagnostics.",
+    "author": "DGX Studio",
+    "languages": [
+      "csharp"
+    ],
+    "extensions": [
+      ".cs",
+      ".csx"
+    ],
+    "workspaceContains": [
+      "ProjectSettings/ProjectVersion.txt",
+      "Assets"
+    ],
+    "tools": [
+      "dotnet",
+      "csharpier"
+    ],
+    "supported_os": [
+      "windows",
+      "macos",
+      "linux"
+    ],
+    "supported_arch": [
+      "x86_64",
+      "arm64",
+      "amd64",
+      "x86",
+      "aarch64"
+    ],
+    "folder": "unity"
+  },
+  "dgx.python": {
+    "id": "dgx.python",
+    "name": "Python Language Extension",
+    "version": "1.0.0",
+    "description": "Python language support, interpreter configuration, and PEP 8 formatters (autopep8, black, ruff).",
+    "author": "DGX Studio",
+    "languages": [
+      "python"
+    ],
+    "extensions": [
+      ".py",
+      ".pyw"
+    ],
+    "tools": [
+      "python",
+      "autopep8",
+      "black",
+      "ruff",
+      "pip",
+      "pytest"
+    ],
+    "supported_os": [
+      "windows",
+      "macos",
+      "linux"
+    ],
+    "supported_arch": [
+      "x86_64",
+      "arm64",
+      "amd64",
+      "x86",
+      "aarch64"
+    ],
+    "folder": "python"
+  },
+  "dgx.cpp": {
+    "id": "dgx.cpp",
+    "name": "C/C++ Language Extension",
+    "version": "1.0.0",
+    "description": "C and C++ language support, compiler integrations (g++, gcc, clang), and clang-format provider.",
+    "author": "DGX Studio",
+    "languages": [
+      "c",
+      "cpp",
+      "c++",
+      "cuda"
+    ],
+    "extensions": [
+      ".c",
+      ".cpp",
+      ".cc",
+      ".cxx",
+      ".h",
+      ".hpp",
+      ".cu"
+    ],
+    "tools": [
+      "clang-format",
+      "g++",
+      "gcc",
+      "clang",
+      "clang++",
+      "make",
+      "cmake"
+    ],
+    "supported_os": [
+      "windows",
+      "macos",
+      "linux"
+    ],
+    "supported_arch": [
+      "x86_64",
+      "arm64",
+      "amd64",
+      "x86",
+      "aarch64"
+    ],
+    "folder": "cpp"
+  },
+  "dgx.rust": {
+    "id": "dgx.rust",
+    "name": "Rust Language Extension",
+    "version": "1.0.0",
+    "description": "Rust language support, cargo runner, rustc compiler integration, and rustfmt formatter.",
+    "author": "DGX Studio",
+    "languages": [
+      "rust"
+    ],
+    "extensions": [
+      ".rs"
+    ],
+    "tools": [
+      "rustfmt",
+      "rustc",
+      "cargo"
+    ],
+    "supported_os": [
+      "windows",
+      "macos",
+      "linux"
+    ],
+    "supported_arch": [
+      "x86_64",
+      "arm64",
+      "amd64",
+      "x86",
+      "aarch64"
+    ],
+    "folder": "rust",
+    "workspaceContains": [
+      "Cargo.toml"
+    ]
+  },
+  "dgx.go": {
+    "id": "dgx.go",
+    "name": "Go Language Extension",
+    "version": "1.0.0",
+    "description": "Go language support, go build/run integration, and gofmt provider.",
+    "author": "DGX Studio",
+    "languages": [
+      "go"
+    ],
+    "extensions": [
+      ".go"
+    ],
+    "tools": [
+      "go",
+      "gofmt"
+    ],
+    "supported_os": [
+      "windows",
+      "macos",
+      "linux"
+    ],
+    "supported_arch": [
+      "x86_64",
+      "arm64",
+      "amd64",
+      "x86",
+      "aarch64"
+    ],
+    "folder": "go"
+  },
+  "dgx.javascript": {
+    "id": "dgx.javascript",
+    "name": "JavaScript / TypeScript Extension",
+    "version": "1.0.0",
+    "description": "JavaScript & TypeScript runtimes (Node.js, npx tsx) and Prettier code formatting.",
+    "author": "DGX Studio",
+    "languages": [
+      "javascript",
+      "typescript",
+      "jsx",
+      "tsx"
+    ],
+    "extensions": [
+      ".js",
+      ".ts",
+      ".jsx",
+      ".tsx",
+      ".mjs",
+      ".cjs"
+    ],
+    "tools": [
+      "node",
+      "npx",
+      "npm",
+      "prettier",
+      "tsx"
+    ],
+    "supported_os": [
+      "windows",
+      "macos",
+      "linux"
+    ],
+    "supported_arch": [
+      "x86_64",
+      "arm64",
+      "amd64",
+      "x86",
+      "aarch64"
+    ],
+    "folder": "javascript",
+    "workspaceContains": [
+      "package.json",
+      "tsconfig.json"
+    ]
+  },
+  "dgx.json": {
+    "id": "dgx.json",
+    "name": "JSON Language Extension",
+    "version": "1.0.0",
+    "description": "JSON formatting and validation.",
+    "author": "DGX Studio",
+    "languages": [
+      "json"
+    ],
+    "extensions": [
+      ".json"
+    ],
+    "tools": [],
+    "supported_os": [
+      "windows",
+      "macos",
+      "linux"
+    ],
+    "supported_arch": [
+      "x86_64",
+      "arm64",
+      "amd64",
+      "x86",
+      "aarch64"
+    ],
+    "folder": "json"
+  },
+  "dgx.csharp": {
+    "id": "dgx.csharp",
+    "name": "C# Language Extension",
+    "version": "1.0.0",
+    "description": "C# / .NET / Unity language support and Roslyn compiler diagnostics via dotnet.",
+    "author": "DGX Studio",
+    "languages": [
+      "csharp",
+      "cs"
+    ],
+    "extensions": [
+      ".cs",
+      ".csx"
+    ],
+    "tools": [
+      "dotnet",
+      "csc"
+    ],
+    "supported_os": [
+      "windows",
+      "macos",
+      "linux"
+    ],
+    "supported_arch": [
+      "x86_64",
+      "arm64",
+      "amd64",
+      "x86",
+      "aarch64"
+    ],
+    "folder": "csharp"
+  },
+  "dgx.qml": {
+    "id": "dgx.qml",
+    "name": "QML Language Extension",
+    "version": "1.0.0",
+    "description": "Qt Quick / QML language support and qmlformat.",
+    "author": "DGX Studio",
+    "languages": [
+      "qml"
+    ],
+    "extensions": [
+      ".qml"
+    ],
+    "tools": [
+      "qmlformat",
+      "qmlscene"
+    ],
+    "supported_os": [
+      "windows",
+      "macos",
+      "linux"
+    ],
+    "supported_arch": [
+      "x86_64",
+      "arm64",
+      "amd64",
+      "x86",
+      "aarch64"
+    ],
+    "folder": "qml"
+  },
+  "dgx.gdscript": {
+    "id": "dgx.gdscript",
+    "name": "GDScript / Godot Extension",
+    "version": "1.0.0",
+    "description": "Godot GDScript LSP, project indexing, and scene/script support.",
+    "author": "DGX Studio",
+    "languages": [
+      "gdscript"
+    ],
+    "extensions": [
+      ".gd"
+    ],
+    "workspaceContains": [
+      "project.godot"
+    ],
+    "tools": [],
+    "supported_os": [
+      "windows",
+      "macos",
+      "linux"
+    ],
+    "supported_arch": [
+      "x86_64",
+      "arm64",
+      "amd64",
+      "x86",
+      "aarch64"
+    ],
+    "folder": "gdscript"
+  }
+}

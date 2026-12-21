@@ -24,7 +24,7 @@ EXACT_TESTED_PROMPT = (
     "5. If the intended behavior is ambiguous, explain what is unclear instead of guessing.\n"
     "6. Preserve existing variable names, formatting, and logic wherever possible.\n"
     "7. Do not refactor or optimize unrelated code.\n"
-    "8. Return the corrected code in a single code block. Briefly explain the exact change outside the code block.\n\n"
+    "8. Output AT MOST ONE fenced code block containing only the corrected code. Never include a second code block showing the original or broken code; explain what was wrong in plain text outside the code block.\n\n"
     "Here is the code to fix:"
 )
 
@@ -306,12 +306,31 @@ def parse_replacement_response(
         _log_stage_4_diagnostic("invalid", None, rejection_reason="Empty or unextractable code block after [Fixed Code]")
         return {"status": "invalid", "code": None, "state": "INVALID"}
 
-    # 2. Direct Single Code Block (per Rule 8: single code block with explanation outside)
+    # 2. Fenced Code Block(s) (prefer the corrected/valid block if the model emitted multiple blocks)
     fence_regex = re.compile(r"(?:`{3,}|~{3,})([a-zA-Z0-9_\+#\.\-]*)[ \t]*(?:\r?\n)?([\s\S]*?)(?:\r?\n)?(?:`{3,}|~{3,}|\Z)")
     fence_matches = list(fence_regex.finditer(response))
     if fence_matches:
         match = fence_matches[0]
         extracted = sanitize_extracted_code(match.group(2), original_selected_text)
+        if len(fence_matches) > 1:
+            best_valid = None
+            last_non_empty = None
+            for cand_m in reversed(fence_matches):
+                cand_code = sanitize_extracted_code(cand_m.group(2), original_selected_text)
+                if not cand_code or not cand_code.strip():
+                    continue
+                if last_non_empty is None:
+                    last_non_empty = (cand_m, cand_code)
+                if original_selected_text and cand_code.strip() == original_selected_text.strip():
+                    continue
+                ok_cand, _ = validate_replacement_scope(cand_code, original_selected_text, ctx)
+                if ok_cand:
+                    best_valid = (cand_m, cand_code)
+                    break
+            chosen = best_valid or last_non_empty
+            if chosen is not None:
+                match, extracted = chosen
+
         explanation_parts = []
         if match.start() > 0:
             explanation_parts.append(response[:match.start()].strip())

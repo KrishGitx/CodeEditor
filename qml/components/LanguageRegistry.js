@@ -1,234 +1,25 @@
 .pragma library
 
 var LANGUAGES = [
-    {
-        id: "python",
-        name: "Python",
-        extensions: [".py", ".pyw"],
-        keywords: [
-            "def", "class", "import", "from", "return", "if", "elif", "else",
-            "while", "for", "in", "try", "except", "finally", "with", "as",
-            "pass", "break", "continue", "yield", "lambda", "global", "nonlocal",
-            "raise", "assert", "async", "await", "None", "True", "False", "is",
-            "not", "and", "or", "self", "print", "len", "range", "dict", "list",
-            "set", "tuple", "int", "str", "float", "bool", "enumerate", "zip",
-            "open", "super", "isinstance", "type", "sum", "min", "max", "sorted",
-            "any", "all", "map", "filter", "reversed", "abs", "round", "dir",
-            "getattr", "setattr", "hasattr", "input", "format", "iter", "next",
-            "__init__", "__main__", "__name__", "__str__", "__repr__", "__call__",
-            "append", "extend", "insert", "remove", "pop", "clear", "index", "count",
-            "sort", "reverse", "keys", "values", "items", "get", "update", "split",
-            "join", "replace", "strip", "lower", "upper", "startswith", "endswith"
-        ]
-    },
-    {
-        id: "javascript",
-        name: "JavaScript",
-        extensions: [".js", ".mjs", ".cjs", ".jsx"],
-        keywords: [
-            "function", "const", "let", "var", "return", "if", "else", "for",
-            "while", "do", "switch", "case", "default", "break", "continue",
-            "try", "catch", "finally", "throw", "class", "extends", "super",
-            "this", "new", "import", "export", "from", "as", "default", "async",
-            "await", "yield", "typeof", "instanceof", "void", "delete", "null",
-            "undefined", "true", "false", "console", "log", "warn", "error",
-            "document", "window", "Promise", "Array", "Object", "String", "Number",
-            "Boolean", "Math", "JSON", "Date", "RegExp", "Map", "Set", "Symbol",
-            "setTimeout", "setInterval", "clearTimeout", "clearInterval", "fetch",
-            "push", "pop", "shift", "unshift", "splice", "slice", "concat",
-            "forEach", "map", "filter", "reduce", "find", "findIndex", "includes",
-            "indexOf", "join", "split", "replace", "trim", "toLowerCase", "toUpperCase"
-        ]
-    },
-    {
-        id: "typescript",
-        name: "TypeScript",
-        extensions: [".ts", ".tsx", ".d.ts"],
-        keywords: [
-            "interface", "type", "enum", "implements", "declare", "namespace",
-            "abstract", "readonly", "public", "private", "protected", "static",
-            "override", "keyof", "typeof", "as", "is", "never", "unknown", "any",
-            "function", "const", "let", "return", "if", "else", "for", "while",
-            "class", "extends", "super", "this", "new", "import", "export", "async",
-            "await", "Promise", "Array", "Record", "Partial", "Required", "Pick",
-            "Omit", "Exclude", "Extract", "NonNullable", "Parameters", "ReturnType",
-            "console", "log", "string", "number", "boolean", "void", "object"
-        ]
-    },
-    {
-        id: "cpp",
-        name: "C++",
-        extensions: [".cpp", ".hpp", ".cc", ".cxx", ".c++", ".h++"],
-        keywords: [
-            "int", "float", "double", "char", "void", "bool", "auto", "const",
-            "class", "struct", "template", "typename", "public", "private", "protected",
-            "namespace", "using", "std", "vector", "string", "cout", "cin", "endl",
-            "return", "if", "else", "for", "while", "do", "switch", "case", "break",
-            "continue", "new", "delete", "nullptr", "virtual", "override", "constexpr",
-            "include", "static_cast", "dynamic_cast", "reinterpret_cast", "sizeof",
-            "pair", "map", "unordered_map", "set", "unordered_set", "queue", "stack",
-            "push_back", "emplace_back", "begin", "end", "size", "empty", "clear"
-        ]
-    },
-    {
-        id: "c",
-        name: "C",
-        extensions: [".c", ".h"],
-        keywords: [
-            "int", "char", "float", "double", "void", "short", "long", "unsigned",
-            "signed", "struct", "union", "enum", "typedef", "sizeof", "static",
-            "extern", "const", "volatile", "return", "if", "else", "for", "while",
-            "do", "switch", "case", "default", "break", "continue", "goto", "printf",
-            "scanf", "malloc", "free", "calloc", "realloc", "memcpy", "memset", "NULL", "include"
-        ]
-    },
-    {
-        id: "csharp",
-        name: "C#",
-        extensions: [".cs"],
-        keywords: [
-            "using", "namespace", "class", "struct", "record", "interface", "enum", "public",
-            "private", "protected", "internal", "static", "readonly", "volatile", "override",
-            "virtual", "abstract", "sealed", "async", "await", "Task", "void", "int", "uint",
-            "short", "ushort", "long", "ulong", "float", "double", "decimal", "string", "bool",
-            "byte", "sbyte", "char", "object", "dynamic", "var", "return", "if", "else", "for",
-            "foreach", "while", "do", "switch", "case", "default", "break", "continue", "goto",
-            "new", "this", "base", "get", "set", "init", "try", "catch", "finally", "throw",
-            "null", "true", "false", "in", "out", "ref", "is", "as", "typeof", "sizeof",
-            "nameof", "stackalloc", "fixed", "checked", "unchecked", "unsafe", "lock", "yield",
-            "delegate", "event", "params", "const", "extern", "operator", "implicit", "explicit",
-            "Console", "WriteLine", "List", "Dictionary", "HashSet", "Queue", "Stack",
-            "IEnumerable", "IEnumerator", "Math", "Convert", "Action", "Func"
-        ]
-    },
-    {
-        id: "java",
-        name: "Java",
-        extensions: [".java"],
-        keywords: [
-            "public", "private", "protected", "class", "interface", "extends",
-            "implements", "package", "import", "void", "int", "boolean", "String",
-            "static", "final", "abstract", "return", "if", "else", "for", "while",
-            "try", "catch", "finally", "throw", "throws", "new", "this", "super",
-            "System", "out", "println", "null", "true", "false", "override",
-            "ArrayList", "HashMap", "HashSet", "List", "Map", "Set", "length", "size"
-        ]
-    },
-    {
-        id: "rust",
-        name: "Rust",
-        extensions: [".rs"],
-        keywords: [
-            "fn", "let", "mut", "pub", "struct", "enum", "impl", "trait", "use",
-            "mod", "match", "if", "else", "while", "loop", "for", "in", "return",
-            "break", "continue", "self", "Self", "const", "static", "unsafe", "async",
-            "await", "where", "Some", "None", "Ok", "Err", "String", "Vec", "Option",
-            "Result", "i32", "i64", "u32", "u64", "f64", "bool", "println", "format",
-            "unwrap", "expect", "clone", "as_ref", "into", "from", "push", "iter"
-        ]
-    },
-    {
-        id: "go",
-        name: "Go",
-        extensions: [".go"],
-        keywords: [
-            "package", "import", "func", "return", "var", "const", "type", "struct",
-            "interface", "if", "else", "for", "range", "switch", "case", "default",
-            "select", "go", "defer", "chan", "map", "make", "new", "len", "cap",
-            "append", "nil", "true", "false", "int", "string", "bool", "error", "fmt",
-            "Println", "Printf", "Sprintf", "Error"
-        ]
-    },
-    {
-        id: "qml",
-        name: "QML",
-        extensions: [".qml"],
-        keywords: [
-            "import", "QtQuick", "Item", "Rectangle", "Text", "TextInput", "TextArea",
-            "ListView", "ColumnLayout", "RowLayout", "GridLayout", "ScrollView",
-            "MouseArea", "Button", "property", "signal", "alias", "id", "width",
-            "height", "anchors", "fill", "centerIn", "color", "visible", "onClicked",
-            "function", "Component", "onCompleted", "Connections", "Timer", "Window",
-            "font", "pixelSize", "bold", "radius", "border", "spacing", "margins"
-        ]
-    },
-    {
-        id: "html",
-        name: "HTML",
-        extensions: [".html", ".htm"],
-        keywords: [
-            "<!DOCTYPE html>", "html", "head", "title", "meta", "link", "script",
-            "body", "header", "nav", "main", "section", "article", "aside", "footer",
-            "div", "span", "p", "h1", "h2", "h3", "h4", "ul", "ol", "li", "a",
-            "button", "input", "form", "table", "tr", "td", "th", "img", "class", "id",
-            "style", "src", "href", "alt", "placeholder", "type", "value"
-        ]
-    },
-    {
-        id: "css",
-        name: "CSS",
-        extensions: [".css"],
-        keywords: [
-            "display", "flex", "grid", "position", "relative", "absolute", "fixed",
-            "margin", "padding", "width", "height", "color", "background", "border",
-            "border-radius", "font-family", "font-size", "font-weight", "align-items",
-            "justify-content", "flex-direction", "gap", "overflow", "cursor", "z-index",
-            "box-shadow", "transition", "transform", "opacity", "none", "block", "inline"
-        ]
-    },
-    {
-        id: "scss",
-        name: "SCSS",
-        extensions: [".scss", ".sass"],
-        keywords: [
-            "@import", "@include", "@mixin", "@extend", "@use", "@forward", "@if",
-            "@else", "@each", "@for", "$variable", "display", "margin", "padding"
-        ]
-    },
-    {
-        id: "json",
-        name: "JSON",
-        extensions: [".json"],
-        keywords: ["true", "false", "null", "\"name\"", "\"version\"", "\"description\"", "\"main\"", "\"scripts\"", "\"dependencies\"", "\"devDependencies\""]
-    },
-    {
-        id: "xml",
-        name: "XML",
-        extensions: [".xml", ".svg"],
-        keywords: ["version", "encoding", "xml", "root", "node", "item", "svg", "path", "viewBox"]
-    },
-    {
-        id: "yaml",
-        name: "YAML",
-        extensions: [".yaml", ".yml"],
-        keywords: ["true", "false", "null", "version:", "name:", "services:", "image:", "ports:", "environment:"]
-    },
-    {
-        id: "sql",
-        name: "SQL",
-        extensions: [".sql"],
-        keywords: [
-            "SELECT", "FROM", "WHERE", "INSERT", "INTO", "UPDATE", "SET", "DELETE",
-            "JOIN", "LEFT JOIN", "INNER JOIN", "GROUP BY", "ORDER BY", "HAVING",
-            "LIMIT", "CREATE TABLE", "DROP TABLE", "ALTER TABLE", "PRIMARY KEY",
-            "FOREIGN KEY", "AND", "OR", "NOT", "NULL", "AS", "DISTINCT", "COUNT"
-        ]
-    },
-    {
-        id: "shell",
-        name: "Shell",
-        extensions: [".sh", ".bash", ".ps1", ".bat", ".cmd"],
-        keywords: [
-            "echo", "if", "then", "else", "fi", "for", "in", "do", "done", "while",
-            "case", "esac", "function", "return", "exit", "export", "set", "cd", "ls", "mkdir", "rm"
-        ]
-    },
-    {
-        id: "markdown",
-        name: "Markdown",
-        extensions: [".md", ".markdown"],
-        keywords: ["# Header", "## Subheader", "### Section", "```code```", "- item", "[link]()", "**bold**", "*italic*"]
-    }
+    { id: "python", name: "Python", extensions: [".py", ".pyw"] },
+    { id: "javascript", name: "JavaScript", extensions: [".js", ".mjs", ".cjs", ".jsx"] },
+    { id: "typescript", name: "TypeScript", extensions: [".ts", ".tsx", ".d.ts"] },
+    { id: "cpp", name: "C++", extensions: [".cpp", ".hpp", ".cc", ".cxx", ".c++", ".h++"] },
+    { id: "c", name: "C", extensions: [".c", ".h"] },
+    { id: "csharp", name: "C#", extensions: [".cs", ".csx"] },
+    { id: "java", name: "Java", extensions: [".java"] },
+    { id: "rust", name: "Rust", extensions: [".rs"] },
+    { id: "go", name: "Go", extensions: [".go"] },
+    { id: "qml", name: "QML", extensions: [".qml"] },
+    { id: "html", name: "HTML", extensions: [".html", ".htm"] },
+    { id: "css", name: "CSS", extensions: [".css"] },
+    { id: "scss", name: "SCSS", extensions: [".scss", ".sass"] },
+    { id: "json", name: "JSON", extensions: [".json"] },
+    { id: "xml", name: "XML", extensions: [".xml", ".svg"] },
+    { id: "yaml", name: "YAML", extensions: [".yaml", ".yml"] },
+    { id: "sql", name: "SQL", extensions: [".sql"] },
+    { id: "shell", name: "Shell", extensions: [".sh", ".bash", ".ps1", ".bat", ".cmd"] },
+    { id: "markdown", name: "Markdown", extensions: [".md", ".markdown"] }
 ];
 
 function detectLanguage(fileName) {
@@ -246,27 +37,9 @@ function detectLanguage(fileName) {
 }
 
 function getKeywords(langId) {
-    if (!langId) return [];
-    for (var i = 0; i < LANGUAGES.length; i++) {
-        if (LANGUAGES[i].id === langId) {
-            return LANGUAGES[i].keywords || [];
-        }
-    }
     return [];
 }
 
 function getCompletionsForLanguage(langId, prefix) {
-    var p = (prefix || "").toLowerCase();
-    var list = [];
-    var kws = getKeywords(langId);
-    for (var k = 0; k < kws.length; k++) {
-        if (!p || kws[k].toLowerCase().startsWith(p) || kws[k].toLowerCase().indexOf(p) !== -1) {
-            list.push({
-                label: kws[k],
-                insertText: kws[k],
-                type: "keyword"
-            });
-        }
-    }
-    return list;
+    return [];
 }

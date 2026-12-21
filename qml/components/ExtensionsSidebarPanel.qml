@@ -17,10 +17,109 @@ Rectangle {
     property string selectedCategory: "all" // "all", "installed", "marketplace", "frameworks", "formatters"
     property var allExtensions: []
     property var openVsxExtensions: []
+    property var filteredExtensions: []
     property bool isSearchingOpenVsx: false
     property var installingMap: ({})
     property var statusMsgMap: ({})
     property var statusTypeMap: ({})
+
+    Timer {
+        id: filterDebounceTimer
+        interval: 60
+        repeat: false
+        onTriggered: root._rebuildFilteredExtensions()
+    }
+
+    function _rebuildFilteredExtensions() {
+        var list = root.allExtensions || [];
+        var q = root.searchQuery.toLowerCase().trim();
+        var cat = root.selectedCategory;
+
+        var installedMap = {};
+        for (var k = 0; k < list.length; k++) {
+            var eid = (list[k].id || "").toLowerCase();
+            installedMap[eid] = list[k];
+            if (eid.startsWith("dgx.")) {
+                installedMap[eid.substring(4)] = list[k];
+            } else {
+                installedMap["dgx." + eid] = list[k];
+            }
+        }
+
+        if (cat === "marketplace") {
+            var mList = root.openVsxExtensions || [];
+            var mFiltered = [];
+            for (var m = 0; m < mList.length; m++) {
+                var mItem = Object.assign({}, mList[m]);
+                var mKey = (mItem.id || "").toLowerCase();
+                var isInst = Boolean(installedMap[mKey]) || ((typeof extensionManager !== "undefined" && extensionManager && extensionManager.is_extension_installed) ? extensionManager.is_extension_installed(mItem.id) : false);
+                if (isInst) {
+                    mItem.installed = true;
+                    mItem.enabled = installedMap[mKey] ? installedMap[mKey].enabled : true;
+                }
+                if (q.length > 0) {
+                    var mName = (mItem.name || "").toLowerCase();
+                    var mDesc = (mItem.description || "").toLowerCase();
+                    var mAuth = (mItem.author || "").toLowerCase();
+                    if (mName.indexOf(q) === -1 && mDesc.indexOf(q) === -1 && mAuth.indexOf(q) === -1) {
+                        continue;
+                    }
+                }
+                mFiltered.push(mItem);
+            }
+            root.filteredExtensions = mFiltered;
+            return;
+        }
+
+        var filtered = [];
+        for (var i = 0; i < list.length; i++) {
+            var ext = list[i];
+            var name = (ext.name || "").toLowerCase();
+            var desc = (ext.description || "").toLowerCase();
+            var author = (ext.author || "").toLowerCase();
+            var category = (ext.category || "").toLowerCase();
+
+            if (q.length > 0 && name.indexOf(q) === -1 && desc.indexOf(q) === -1 && author.indexOf(q) === -1) {
+                continue;
+            }
+
+            if (cat === "installed") {
+                if (!ext.enabled) continue;
+            } else if (cat === "frameworks") {
+                if (category.indexOf("framework") === -1 && category.indexOf("game") === -1 && name.indexOf("framework") === -1 && name.indexOf("unity") === -1 && name.indexOf("godot") === -1 && name.indexOf("react") === -1 && name.indexOf("astro") === -1) {
+                    continue;
+                }
+            } else if (cat === "formatters") {
+                if (!ext.formatter && category.indexOf("formatter") === -1 && name.indexOf("formatter") === -1) {
+                    continue;
+                }
+            }
+
+            filtered.push(ext);
+        }
+
+        if (cat === "all") {
+            var vsxList = root.openVsxExtensions || [];
+            for (var j = 0; j < vsxList.length; j++) {
+                var vExt = Object.assign({}, vsxList[j]);
+                var vKey = (vExt.id || "").toLowerCase();
+                var vInst = Boolean(installedMap[vKey]) || ((typeof extensionManager !== "undefined" && extensionManager && extensionManager.is_extension_installed) ? extensionManager.is_extension_installed(vExt.id) : false);
+                if (!vInst) {
+                    if (q.length > 0) {
+                        var vName = (vExt.name || "").toLowerCase();
+                        var vDesc = (vExt.description || "").toLowerCase();
+                        var vAuth = (vExt.author || "").toLowerCase();
+                        if (vName.indexOf(q) === -1 && vDesc.indexOf(q) === -1 && vAuth.indexOf(q) === -1) {
+                            continue;
+                        }
+                    }
+                    filtered.push(vExt);
+                }
+            }
+        }
+
+        root.filteredExtensions = filtered;
+    }
 
     Timer {
         id: searchDebounceTimer
@@ -35,30 +134,47 @@ Rectangle {
     }
 
     onSearchQueryChanged: {
+        filterDebounceTimer.restart();
         if (root.selectedCategory === "marketplace" || root.searchQuery.trim().length >= 2) {
             searchDebounceTimer.restart();
         }
     }
 
     onSelectedCategoryChanged: {
+        root._rebuildFilteredExtensions();
         if (root.selectedCategory === "marketplace") {
             searchDebounceTimer.restart();
         }
     }
 
     function refreshExtensions() {
-        if (typeof extensionManager !== "undefined" && extensionManager && extensionManager.get_installed_extensions) {
+        if (typeof extensionManager !== "undefined" && extensionManager && extensionManager.refresh_installed_extensions_async) {
+            extensionManager.refresh_installed_extensions_async();
+        } else if (typeof extensionManager !== "undefined" && extensionManager && extensionManager.get_installed_extensions) {
             root.allExtensions = extensionManager.get_installed_extensions();
+            root._rebuildFilteredExtensions();
         } else if (typeof backend !== "undefined" && backend && backend.get_installed_extensions) {
             root.allExtensions = backend.get_installed_extensions();
+            root._rebuildFilteredExtensions();
         } else {
             root.allExtensions = [];
+            root._rebuildFilteredExtensions();
+        }
+    }
+
+    property bool _vsxLoadedOnce: false
+
+    onVisibleChanged: {
+        if (visible && !_vsxLoadedOnce && typeof extensionManager !== "undefined" && extensionManager && extensionManager.search_open_vsx) {
+            _vsxLoadedOnce = true;
+            extensionManager.search_open_vsx("");
         }
     }
 
     Component.onCompleted: {
         refreshExtensions();
-        if (typeof extensionManager !== "undefined" && extensionManager && extensionManager.search_open_vsx) {
+        if (visible && !_vsxLoadedOnce && typeof extensionManager !== "undefined" && extensionManager && extensionManager.search_open_vsx) {
+            _vsxLoadedOnce = true;
             extensionManager.search_open_vsx("");
         }
     }
@@ -66,12 +182,17 @@ Rectangle {
     Connections {
         target: typeof extensionManager !== "undefined" ? extensionManager : (typeof backend !== "undefined" ? backend : null)
         ignoreUnknownSignals: true
+        function onInstalledExtensionsReady(items) {
+            root.allExtensions = items || [];
+            root._rebuildFilteredExtensions();
+        }
         function onExtensionsChanged() {
             root.refreshExtensions();
         }
         function onOpenVsxSearchCompleted(results) {
             root.isSearchingOpenVsx = false;
             root.openVsxExtensions = results || [];
+            root._rebuildFilteredExtensions();
         }
         function onOpenVsxInstallProgress(extId, status, message) {
             var newMap = Object.assign({}, root.installingMap);
@@ -355,99 +476,7 @@ Rectangle {
             spacing: 2
             boundsBehavior: Flickable.StopAtBounds
 
-            model: {
-                var list = root.allExtensions || [];
-                var q = root.searchQuery.toLowerCase().trim();
-                var cat = root.selectedCategory;
-
-                // Build set of installed IDs for fast case-insensitive lookup
-                var installedMap = {};
-                for (var k = 0; k < list.length; k++) {
-                    var eid = (list[k].id || "").toLowerCase();
-                    installedMap[eid] = list[k];
-                    if (eid.startsWith("dgx.")) {
-                        installedMap[eid.substring(4)] = list[k];
-                    } else {
-                        installedMap["dgx." + eid] = list[k];
-                    }
-                }
-
-                if (cat === "marketplace") {
-                    var mList = root.openVsxExtensions || [];
-                    var mFiltered = [];
-                    for (var m = 0; m < mList.length; m++) {
-                        var mItem = Object.assign({}, mList[m]);
-                        var mKey = (mItem.id || "").toLowerCase();
-                        var isInst = Boolean(installedMap[mKey]) || ((typeof extensionManager !== "undefined" && extensionManager && extensionManager.is_extension_installed) ? extensionManager.is_extension_installed(mItem.id) : false);
-                        if (isInst) {
-                            mItem.installed = true;
-                            mItem.enabled = installedMap[mKey] ? installedMap[mKey].enabled : true;
-                        }
-                        if (q.length > 0) {
-                            var mName = (mItem.name || "").toLowerCase();
-                            var mDesc = (mItem.description || "").toLowerCase();
-                            var mAuth = (mItem.author || "").toLowerCase();
-                            if (mName.indexOf(q) === -1 && mDesc.indexOf(q) === -1 && mAuth.indexOf(q) === -1) {
-                                continue;
-                            }
-                        }
-                        mFiltered.push(mItem);
-                    }
-                    return mFiltered;
-                }
-
-                var filtered = [];
-                for (var i = 0; i < list.length; i++) {
-                    var ext = list[i];
-                    var name = (ext.name || "").toLowerCase();
-                    var desc = (ext.description || "").toLowerCase();
-                    var author = (ext.author || "").toLowerCase();
-                    var category = (ext.category || "").toLowerCase();
-
-                    // Search filter
-                    if (q.length > 0 && name.indexOf(q) === -1 && desc.indexOf(q) === -1 && author.indexOf(q) === -1) {
-                        continue;
-                    }
-
-                    // Category filter
-                    if (cat === "installed") {
-                        if (!ext.enabled) continue;
-                    } else if (cat === "frameworks") {
-                        if (category.indexOf("framework") === -1 && category.indexOf("game") === -1 && name.indexOf("framework") === -1 && name.indexOf("unity") === -1 && name.indexOf("godot") === -1 && name.indexOf("react") === -1 && name.indexOf("astro") === -1) {
-                            continue;
-                        }
-                    } else if (cat === "formatters") {
-                        if (!ext.formatter && category.indexOf("formatter") === -1 && name.indexOf("formatter") === -1) {
-                            continue;
-                        }
-                    }
-
-                    filtered.push(ext);
-                }
-
-                // If in "all", also include VS Code compatible Open VSX extensions not already locally installed
-                if (cat === "all") {
-                    var vsxList = root.openVsxExtensions || [];
-                    for (var j = 0; j < vsxList.length; j++) {
-                        var vExt = Object.assign({}, vsxList[j]);
-                        var vKey = (vExt.id || "").toLowerCase();
-                        var vInst = Boolean(installedMap[vKey]) || ((typeof extensionManager !== "undefined" && extensionManager && extensionManager.is_extension_installed) ? extensionManager.is_extension_installed(vExt.id) : false);
-                        if (!vInst) {
-                            if (q.length > 0) {
-                                var vName = (vExt.name || "").toLowerCase();
-                                var vDesc = (vExt.description || "").toLowerCase();
-                                var vAuth = (vExt.author || "").toLowerCase();
-                                if (vName.indexOf(q) === -1 && vDesc.indexOf(q) === -1 && vAuth.indexOf(q) === -1) {
-                                    continue;
-                                }
-                            }
-                            filtered.push(vExt);
-                        }
-                    }
-                }
-
-                return filtered;
-            }
+            model: root.filteredExtensions
 
             ScrollBar.vertical: ScrollBar {
                 policy: ScrollBar.AsNeeded
@@ -497,15 +526,22 @@ Rectangle {
                             anchors.centerIn: parent
                             width: 22
                             height: 22
+                            sourceSize: Qt.size(44, 44)
                             fillMode: Image.PreserveAspectFit
                             asynchronous: true
-                            source: (modelData && (modelData.iconUrl || modelData.icon)) ? (modelData.iconUrl || modelData.icon) : ""
+                            source: {
+                                var s = (modelData && (modelData.iconUrl || modelData.icon)) ? String(modelData.iconUrl || modelData.icon) : "";
+                                return (s.indexOf("/") !== -1 || s.indexOf("\\") !== -1 || s.indexOf(".") !== -1) ? s : "";
+                            }
                             visible: status === Image.Ready
                         }
 
                         VectorIcon {
                             anchors.centerIn: parent
-                            name: "puzzle"
+                            name: {
+                                var ic = (modelData && modelData.icon) ? String(modelData.icon) : "";
+                                return (ic && ic.indexOf("/") === -1 && ic.indexOf(".") === -1) ? ic : "puzzle";
+                            }
                             size: 16
                             color: "#ffffff"
                             visible: !extAvatarImg.visible

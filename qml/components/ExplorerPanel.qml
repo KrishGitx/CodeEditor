@@ -13,6 +13,7 @@ Rectangle {
     property int nextUntitledIndex: 1
     property var collapsedFolders: ({})
     property int collapseVersion: 0
+    property var _allTreeItems: []
     property bool isCreatingFile: false
     property var cutPaths: ({})
     property var customIconTheme: null
@@ -43,13 +44,26 @@ Rectangle {
     }
 
     property int iconThemeVersion: 0
+    property var _customIconCache: ({})
 
     Connections {
         target: typeof extensionManager !== "undefined" ? extensionManager : null
         ignoreUnknownSignals: true
         function onIconThemeChanged() {
+            root._customIconCache = ({});
             root.iconThemeVersion++;
         }
+    }
+
+    function _getCachedCustomIcon(name, isFolder, isCollapsed) {
+        var key = (isFolder ? (isCollapsed ? "D:" : "O:") : "F:") + name;
+        var cache = root._customIconCache;
+        if (cache.hasOwnProperty(key)) return cache[key];
+        var val = isFolder
+            ? (extensionManager.get_folder_icon(name, isCollapsed) || "")
+            : (extensionManager.get_file_icon(name) || "");
+        cache[key] = val;
+        return val;
     }
 
     // Drag & Drop State
@@ -230,9 +244,8 @@ Rectangle {
                         id: itemRow
                         width: Math.max(fileListView.width, contentRow.width + 16)
                         readonly property bool isInlineEditing: root.editingFilePath !== "" && (root.editingFilePath === model.fullPath || root.editingFilePath.replace(/\\/g, "/") === model.fullPath.replace(/\\/g, "/"))
-                        readonly property bool isRowVisible: isInlineEditing || root.isItemVisible(model.parentFullPath, root.collapseVersion)
-                        visible: isRowVisible
-                        height: isRowVisible ? 22 : 0
+                        visible: true
+                        height: 22
 
                         readonly property bool isSelected: !itemRow.isInlineEditing && (root.selectedFilePath === model.fullPath || root.selectedFilePath.replace(/\\/g, "/") === model.fullPath.replace(/\\/g, "/"))
                         readonly property bool isFolder: model.type === "Folder"
@@ -309,12 +322,14 @@ Rectangle {
 
                         // Tree Indentation Guidelines (Continuous vertical lines at each ancestor level)
                         Item {
+                            id: indentGuideContainer
                             anchors.fill: parent
                             z: 0
-                            visible: model.level > 0
+                            property int itemLevel: (typeof model !== "undefined" && model && model.level !== undefined) ? model.level : 0
+                            visible: itemLevel > 0
 
                             Repeater {
-                                model: model.level
+                                model: indentGuideContainer.itemLevel
                                 delegate: Rectangle {
                                     x: index * 12 + 12
                                     width: 1
@@ -371,11 +386,7 @@ Rectangle {
                                 readonly property string customSvgUrl: {
                                     var _ = themeVer;
                                     if (typeof extensionManager === "undefined" || !extensionManager || isSolutionNode) return "";
-                                    if (itemRow.isFolder) {
-                                        return extensionManager.get_folder_icon(model.name, itemRow.isCollapsed) || "";
-                                    } else {
-                                        return extensionManager.get_file_icon(model.name) || "";
-                                    }
+                                    return root._getCachedCustomIcon(model.name, itemRow.isFolder, itemRow.isCollapsed);
                                 }
                                 readonly property var folderInfo: (itemRow.isFolder && !isSolutionNode) ? root.getFolderIconInfo(model.name, itemRow.isCollapsed) : null
                                 readonly property var fileInfo: (itemRow.isFolder && !isSolutionNode) ? null : root.getFileIconInfo(model.name)
@@ -828,7 +839,9 @@ Rectangle {
                     cursorShape: Qt.PointingHandCursor
                     onClicked: {
                         contextMenuPopup.close();
-                        var targetDir = (contextMenuPopup.targetType === "Folder") ? contextMenuPopup.targetPath : contextMenuPopup.targetParentPath;
+                        var targetDir = (contextMenuPopup.targetType === "Folder")
+                            ? contextMenuPopup.targetPath
+                            : (contextMenuPopup.targetParentPath || contextMenuPopup.targetPath);
                         root.startNewFile(targetDir);
                     }
                 }
@@ -1184,6 +1197,17 @@ Rectangle {
             deleteTargetPath = fPath;
             deleteTargetName = fName;
             deleteTargetType = fType || "File";
+            if (Qt.platform.os === "windows" && typeof backend !== "undefined" && backend && backend.confirm_delete) {
+                if (backend.confirm_delete(fName, deleteTargetType)) {
+                    if (backend.delete_file) {
+                        backend.delete_file(fPath);
+                    }
+                    if (typeof editorArea !== "undefined" && editorArea && editorArea.closeTabByPath) {
+                        editorArea.closeTabByPath(fPath);
+                    }
+                }
+                return;
+            }
             deleteConfirmDialog.open();
         }
 
@@ -1287,14 +1311,95 @@ Rectangle {
     // =========================================================================
     // HELPER FUNCTIONS & WORKSPACE STATE
     // =========================================================================
+    function rebuildVisibleTreeModel() {
+        fileTreeModel.clear();
+        var items = root._allTreeItems || [];
+        var editNorm = root.editingFilePath ? root.editingFilePath.replace(/\\/g, "/") : "";
+        var ws = root.workspacePath ? root.workspacePath.replace(/\\/g, "/") : "";
+        var collapsed = root.collapsedFolders || {};
+        var expandedVisibleParents = {};
+        if (ws) expandedVisibleParents[ws] = true;
+
+        for (var i = 0; i < items.length; i++) {
+            var it = items[i];
+            var pNorm = it.parentFullPath ? it.parentFullPath.replace(/\\/g, "/") : "";
+            var parentOk = (pNorm === "" || pNorm === ws || expandedVisibleParents[pNorm] === true);
+            if (parentOk || (editNorm && editNorm === it.fullPath)) {
+                fileTreeModel.append(it);
+                if (it.type === "Folder" && collapsed[it.fullPath] !== true) {
+                    expandedVisibleParents[it.fullPath] = true;
+                }
+            }
+        }
+    }
+
     function toggleFolder(fPath) {
         if (!fPath) return;
         var norm = fPath.replace(/\\/g, "/");
         var isCol = root.collapsedFolders[norm] === true;
         var copy = Object.assign({}, root.collapsedFolders);
-        copy[norm] = !isCol;
+        var nowCollapsed = !isCol;
+        copy[norm] = nowCollapsed;
         root.collapsedFolders = copy;
         root.collapseVersion++;
+
+        // Incremental O(subtree) update in fileTreeModel when folder row is already present
+        var modelIdx = -1;
+        var folderLevel = 0;
+        for (var m = 0; m < fileTreeModel.count; m++) {
+            var row = fileTreeModel.get(m);
+            if (row && row.fullPath === norm) {
+                modelIdx = m;
+                folderLevel = row.level;
+                break;
+            }
+        }
+        if (modelIdx < 0) {
+            root.rebuildVisibleTreeModel();
+            return;
+        }
+
+        if (nowCollapsed) {
+            var removeCount = 0;
+            for (var r = modelIdx + 1; r < fileTreeModel.count; r++) {
+                if (fileTreeModel.get(r).level > folderLevel) {
+                    removeCount++;
+                } else {
+                    break;
+                }
+            }
+            if (removeCount > 0) {
+                fileTreeModel.remove(modelIdx + 1, removeCount);
+            }
+        } else {
+            var items = root._allTreeItems || [];
+            var allIdx = -1;
+            for (var a = 0; a < items.length; a++) {
+                if (items[a].fullPath === norm) {
+                    allIdx = a;
+                    break;
+                }
+            }
+            if (allIdx < 0) {
+                root.rebuildVisibleTreeModel();
+                return;
+            }
+            var visParents = {};
+            visParents[norm] = true;
+            var insertPos = modelIdx + 1;
+            for (var c = allIdx + 1; c < items.length; c++) {
+                var child = items[c];
+                if (child.level <= folderLevel) break;
+                var cp = child.parentFullPath ? child.parentFullPath.replace(/\\/g, "/") : "";
+                if (visParents[cp] === true) {
+                    fileTreeModel.insert(insertPos, child);
+                    insertPos++;
+                    if (child.type === "Folder" && copy[child.fullPath] !== true) {
+                        visParents[child.fullPath] = true;
+                    }
+                }
+            }
+        }
     }
 
     function expandFolderHierarchy(fPath) {
@@ -1321,6 +1426,7 @@ Rectangle {
         if (changed) {
             root.collapsedFolders = copy;
             root.collapseVersion++;
+            root.rebuildVisibleTreeModel();
         }
     }
 
@@ -1369,6 +1475,7 @@ Rectangle {
         root.workspaceName = (fPath ? fPath.split("/").pop().split("\\").pop() : "") || "PROJECT";
 
         if (!rawList || rawList.length === 0) {
+            root._allTreeItems = [];
             fileTreeModel.clear();
             return;
         }
@@ -1376,10 +1483,10 @@ Rectangle {
         var maxItems = Math.min(rawList.length, 8000);
 
         // Flicker-free check: if item count and all fullPaths match, skip clearing model
-        if (fileTreeModel.count === maxItems) {
+        if (root._allTreeItems.length === maxItems) {
             var isIdentical = true;
             for (var k = 0; k < maxItems; k++) {
-                var cur = fileTreeModel.get(k);
+                var cur = root._allTreeItems[k];
                 var raw = rawList[k];
                 var rawP = raw.fullPath ? raw.fullPath.replace(/\\/g, "/") : ((root.workspacePath + "/" + raw.name).replace(/\\/g, "/"));
                 if (cur.fullPath !== rawP || cur.name !== (raw.name || "")) {
@@ -1392,11 +1499,9 @@ Rectangle {
             }
         }
 
-        fileTreeModel.clear();
-
         var existingCollapsed = root.collapsedFolders || {};
         var mergedCollapsed = {};
-        var maxItems = Math.min(rawList.length, 8000);
+        var allItems = [];
 
         for (var i = 0; i < maxItems; i++) {
             var item = rawList[i];
@@ -1414,7 +1519,7 @@ Rectangle {
                 }
             }
 
-            fileTreeModel.append({
+            allItems.push({
                 name: item.name || "",
                 parentId: item.parentId || parentPath,
                 parentFullPath: parentPath,
@@ -1425,8 +1530,10 @@ Rectangle {
             });
         }
 
+        root._allTreeItems = allItems;
         root.collapsedFolders = mergedCollapsed;
         root.collapseVersion++;
+        root.rebuildVisibleTreeModel();
     }
 
     function getTargetDirectoryForNewItem(customDir) {
@@ -1438,8 +1545,38 @@ Rectangle {
             targetDir = root.workspacePath || ".";
         }
 
-        var normTarget = targetDir.replace(/\\/g, "/");
-        var normWorkspace = (root.workspacePath || ".").replace(/\\/g, "/");
+        var normTarget = targetDir.replace(/\\/g, "/").replace(/\/+$/, "");
+        var normWorkspace = (root.workspacePath || ".").replace(/\\/g, "/").replace(/\/+$/, "");
+        var normTargetLow = normTarget.toLowerCase();
+        var normWorkspaceLow = normWorkspace.toLowerCase();
+
+        // Resolve file paths to their parent directory using _allTreeItems (works even when parent folder is collapsed)
+        var resolvedFromTree = false;
+        var allItems = root._allTreeItems || [];
+        for (var ai = 0; ai < allItems.length; ai++) {
+            var aItem = allItems[ai];
+            var aNorm = (aItem.fullPath || "").replace(/\\/g, "/").replace(/\/+$/, "");
+            if (aNorm.toLowerCase() === normTargetLow) {
+                resolvedFromTree = true;
+                if (aItem.type !== "Folder") {
+                    normTarget = (aItem.parentFullPath || normWorkspace).replace(/\\/g, "/").replace(/\/+$/, "");
+                    normTargetLow = normTarget.toLowerCase();
+                }
+                break;
+            }
+        }
+        // Fallback: if normTarget is an existing file on disk (not a directory), strip filename to get parent dir
+        if (!resolvedFromTree && typeof backend !== "undefined" && backend && backend.file_exists && backend.file_exists(normTarget)) {
+            if (backend.is_dir && !backend.is_dir(normTarget)) {
+                var slashPos = normTarget.lastIndexOf("/");
+                if (slashPos > 0) {
+                    normTarget = normTarget.substring(0, slashPos);
+                } else {
+                    normTarget = normWorkspace;
+                }
+                normTargetLow = normTarget.toLowerCase();
+            }
+        }
 
         // Ensure hierarchy is uncollapsed so new item is visible immediately
         root.expandFolderHierarchy(normTarget);
@@ -1447,12 +1584,13 @@ Rectangle {
         var targetLevel = 0;
         var insertIdx = 0;
         var found = false;
+        targetDir = normTarget;
 
         // 1. Search if normTarget matches a folder or file in fileTreeModel
         for (var i = 0; i < fileTreeModel.count; i++) {
             var item = fileTreeModel.get(i);
-            var itemNorm = (item.fullPath || "").replace(/\\/g, "/");
-            if (itemNorm === normTarget) {
+            var itemNorm = (item.fullPath || "").replace(/\\/g, "/").replace(/\/+$/, "");
+            if (itemNorm.toLowerCase() === normTargetLow) {
                 if (item.type === "Folder") {
                     targetDir = item.fullPath;
                     targetLevel = item.level + 1;
@@ -1470,14 +1608,14 @@ Rectangle {
 
         // 2. If not found by fullPath, check if normTarget matches parentFullPath of any items
         if (!found) {
-            if (normTarget === normWorkspace || !normTarget) {
+            if (normTargetLow === normWorkspaceLow || !normTarget) {
                 targetDir = root.workspacePath || ".";
                 targetLevel = 0;
                 insertIdx = 0;
             } else {
                 for (var j = 0; j < fileTreeModel.count; j++) {
                     var it = fileTreeModel.get(j);
-                    if ((it.parentFullPath || "").replace(/\\/g, "/") === normTarget) {
+                    if ((it.parentFullPath || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase() === normTargetLow) {
                         targetDir = normTarget;
                         targetLevel = it.level;
                         insertIdx = j;
@@ -1516,10 +1654,7 @@ Rectangle {
         }
         root.nextUntitledIndex = n + 1;
 
-        // 1. Create file on disk
-        if (typeof backend !== "undefined" && backend && backend.create_file_on_disk) {
-            backend.create_file_on_disk(candidatePath);
-        }
+        // 1. Keep draft entry in memory while user types filename (avoids QFileSystemWatcher rebuilding the tree mid-typing)
 
         // 2. Add to fileTreeModel right at insertIdx
         var found = false;
@@ -1621,9 +1756,9 @@ Rectangle {
         if (pathToDelete) {
             var norm = pathToDelete.replace(/\\/g, "/");
             var base = norm.split("/").pop();
-            // If it's an unrenamed Untitled file, delete it cleanly
+            // If it's an unrenamed Untitled draft/file, remove it cleanly
             if (/^Untitled-\d+\.txt$/i.test(base)) {
-                if (typeof backend !== "undefined" && backend && backend.delete_file) {
+                if (typeof backend !== "undefined" && backend && backend.delete_file && (!backend.file_exists || backend.file_exists(norm))) {
                     backend.delete_file(norm);
                 }
                 if (typeof editorArea !== "undefined" && editorArea && editorArea.closeTabByPath) {
@@ -1688,8 +1823,13 @@ Rectangle {
             root.editingFilePath = "";
             if (root.isCreatingFile) {
                 root.isCreatingFile = false;
-                if (typeof backend !== "undefined" && backend && backend.open_file) {
-                    backend.open_file(oldNorm);
+                if (typeof backend !== "undefined" && backend) {
+                    if (backend.create_file_on_disk && (!backend.file_exists || !backend.file_exists(oldNorm))) {
+                        backend.create_file_on_disk(oldNorm);
+                    }
+                    if (backend.open_file) {
+                        backend.open_file(oldNorm);
+                    }
                 }
             }
             return;
@@ -1719,24 +1859,28 @@ Rectangle {
         root.editingFilePath = "";
 
         if (typeof backend !== "undefined" && backend) {
-            if (backend.rename_file) {
-                var success = backend.rename_file(oldNorm, newFullPath);
-                if (success) {
-                    root.selectedFilePath = newFullPath;
-                    // Update model entry
-                    for (var i = 0; i < fileTreeModel.count; i++) {
-                        if (fileTreeModel.get(i).fullPath === oldNorm) {
-                            fileTreeModel.setProperty(i, "name", trimmedName);
-                            fileTreeModel.setProperty(i, "fullPath", newFullPath);
-                            break;
-                        }
+            var success = false;
+            var oldExists = (typeof backend.file_exists === "function") ? backend.file_exists(oldNorm) : true;
+            if (wasCreating && !oldExists && backend.create_file_on_disk) {
+                success = backend.create_file_on_disk(newFullPath);
+            } else if (backend.rename_file) {
+                success = backend.rename_file(oldNorm, newFullPath);
+            }
+            if (success) {
+                root.selectedFilePath = newFullPath;
+                // Update model entry
+                for (var i = 0; i < fileTreeModel.count; i++) {
+                    if (fileTreeModel.get(i).fullPath === oldNorm) {
+                        fileTreeModel.setProperty(i, "name", trimmedName);
+                        fileTreeModel.setProperty(i, "fullPath", newFullPath);
+                        break;
                     }
-                    if (typeof editorArea !== "undefined" && editorArea && editorArea.renameTabByPath) {
-                        editorArea.renameTabByPath(oldNorm, newFullPath);
-                    }
-                    if (wasCreating && backend.open_file) {
-                        backend.open_file(newFullPath);
-                    }
+                }
+                if (typeof editorArea !== "undefined" && editorArea && editorArea.renameTabByPath) {
+                    editorArea.renameTabByPath(oldNorm, newFullPath);
+                }
+                if (wasCreating && backend.open_file) {
+                    backend.open_file(newFullPath);
                 }
             }
         }

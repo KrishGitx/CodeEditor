@@ -1,0 +1,13 @@
+{
+  "id": "dgx.gdscript",
+  "name": "GDScript / Godot Extension",
+  "languages": ["gdscript"],
+  "extensions": [".gd"],
+  "main": "main.py",
+  "lsp": {
+    "command": "127.0.0.1",
+    "transport": "tcp",
+    "portSetting": "godot_lsp_port",
+    "defaultPort": 6005
+  }
+}

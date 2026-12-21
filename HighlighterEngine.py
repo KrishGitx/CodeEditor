@@ -12,6 +12,9 @@ import re
 import json
 import collections
 
+DEFAULT_THEME = "obsidian"
+_STATIC_LANG_REGEXES = {}
+
 def load_themes():
     themes = {}
     theme_dirs = [
@@ -58,14 +61,14 @@ def load_themes():
             print(f"[HighlighterEngine] Error scanning theme dir {tdir}: {e}")
 
     # Aliases & default fallback
-    if "obsidian" in themes:
-        themes["dark"] = themes["obsidian"]
+    if DEFAULT_THEME in themes:
+        themes["dark"] = themes[DEFAULT_THEME]
     elif themes:
         first_theme = next(iter(themes.values()))
         themes["dark"] = first_theme
-        themes["obsidian"] = first_theme
+        themes[DEFAULT_THEME] = first_theme
     else:
-        themes["obsidian"] = {
+        themes[DEFAULT_THEME] = {
             "background": "#12141a", "foreground": "#e8ecf4",
             "keywords": "#c678dd", "functions": "#61afef", "strings": "#98c379",
             "numbers": "#d19a66", "comments": "#5c6478", "types": "#e5c07b",
@@ -74,7 +77,7 @@ def load_themes():
             "angle": "#4ec9b0", "semicolon": "#e5c07b", "colon": "#f97583",
             "current_line": "#181b24", "selection": "#264f78"
         }
-        themes["dark"] = themes["obsidian"]
+        themes["dark"] = themes[DEFAULT_THEME]
     return themes
 
 THEMES = load_themes()
@@ -84,44 +87,7 @@ def reload_themes():
     THEMES = load_themes()
 
 
-EXT_TO_LANG = {
-    ".py": "python",
-    ".pyw": "python",
-    ".c": "c",
-    ".h": "c",
-    ".cpp": "cpp",
-    ".hpp": "cpp",
-    ".cc": "cpp",
-    ".cxx": "cpp",
-    ".cs": "csharp",
-    ".java": "java",
-    ".js": "javascript",
-    ".jsx": "javascript",
-    ".ts": "typescript",
-    ".tsx": "typescript",
-    ".go": "go",
-    ".rs": "rust",
-    ".php": "php",
-    ".html": "html",
-    ".htm": "html",
-    ".css": "css",
-    ".scss": "scss",
-    ".json": "json",
-    ".xml": "xml",
-    ".yaml": "yaml",
-    ".yml": "yaml",
-    ".md": "markdown",
-    ".sql": "sql",
-    ".sh": "bash",
-    ".bash": "bash",
-    ".bat": "batch",
-    ".cmd": "batch",
-    ".ps1": "powershell",
-    ".qml": "qml",
-    ".toml": "toml",
-    ".ini": "ini",
-    ".txt": "text"
-}
+from languages import EXT_TO_LANG
 
 STATE_NONE = 0
 STATE_PY_TRIPLE_DOUBLE = 1
@@ -139,9 +105,9 @@ STATE_HTML_COMMENT = 4
 # 7: preprocessor / decorator
 
 class MultiLanguageHighlighter(QSyntaxHighlighter):
-    def __init__(self, parent_document=None, theme_name="obsidian"):
+    def __init__(self, parent_document=None, theme_name=DEFAULT_THEME):
         super().__init__(parent_document)
-        self.theme_name = theme_name if theme_name in THEMES else "obsidian"
+        self.theme_name = theme_name if theme_name in THEMES else DEFAULT_THEME
         self.current_theme = THEMES[self.theme_name]
         self.file_path = ""
         self.language = "python"
@@ -160,11 +126,19 @@ class MultiLanguageHighlighter(QSyntaxHighlighter):
 
         self._pending_blocks_queue = collections.deque()
         self._pending_blocks_set = set()
-        self._slice_timer = QTimer()
+        self._slice_timer = QTimer(self)
         self._slice_timer.setInterval(12)
         self._slice_timer.timeout.connect(self._process_slice_queue)
         self._batch_slice_size = 30
         self._is_incremental_loading = False
+
+    def setDocument(self, doc):
+        if doc is None:
+            self._slice_timer.stop()
+            self._pending_blocks_queue.clear()
+            self._pending_blocks_set.clear()
+            self.formatted_blocks.clear()
+        super().setDocument(doc)
 
     def attach_document(self, doc, file_path="", explicit_lang=None, visible_lines=150):
         self.file_path = file_path or ""
@@ -240,6 +214,8 @@ class MultiLanguageHighlighter(QSyntaxHighlighter):
         while self._pending_blocks_queue and count < self._batch_slice_size:
             b_num = self._pending_blocks_queue.popleft()
             self._pending_blocks_set.discard(b_num)
+            if b_num < self.viewport_start or b_num > self.viewport_end:
+                continue
             if b_num not in self.formatted_blocks:
                 block = doc.findBlockByNumber(b_num)
                 if block.isValid():
@@ -351,13 +327,35 @@ class MultiLanguageHighlighter(QSyntaxHighlighter):
                 self.dynamic_properties = new_p
                 changed = True
         if changed:
-            self._build_language_regex(self.language)
-            self.formatted_blocks.clear()
-            self.rehighlight()
+            doc = self.document()
+            if doc:
+                total_blocks = doc.blockCount()
+                if total_blocks <= 120:
+                    self.formatted_blocks.clear()
+                    self.rehighlight()
+                else:
+                    # Only invalidate visible viewport blocks instead of discarding the entire file cache (PERF-012)
+                    vp_s = max(0, getattr(self, "viewport_start", 0))
+                    vp_e = min(total_blocks - 1, getattr(self, "viewport_end", total_blocks - 1))
+                    for b_num in range(vp_s, vp_e + 1):
+                        self.formatted_blocks.discard(b_num)
+                    # Only rehighlight visible viewport blocks to avoid stalling the UI thread
+                    s_b = max(0, self.viewport_start)
+                    e_b = min(total_blocks - 1, self.viewport_end)
+                    blk = doc.findBlockByNumber(s_b)
+                    cur = s_b
+                    while blk.isValid() and cur <= e_b:
+                        self.rehighlightBlock(blk)
+                        blk = blk.next()
+                        cur += 1
 
     def _build_language_regex(self, lang):
         if lang == "text" or lang == "binary" or lang == "plain":
             self.unified_regex = None
+            return
+        cached = _STATIC_LANG_REGEXES.get(lang)
+        if cached is not None:
+            self.unified_regex = cached
             return
 
         punct_pat = (
@@ -370,15 +368,10 @@ class MultiLanguageHighlighter(QSyntaxHighlighter):
             r"(?P<colon>[:])"
         )
 
+        # Dynamic symbols are resolved in O(1) via sets in _highlight_range (no regex recompilation)
         dyn_func_prefix = ""
-        if self.dynamic_functions:
-            dyn_func_prefix = r"\b(?:" + "|".join(re.escape(f) for f in sorted(self.dynamic_functions, key=len, reverse=True) if f) + r")\b|"
         dyn_type_prefix = ""
-        if self.dynamic_types:
-            dyn_type_prefix = r"\b(?:" + "|".join(re.escape(t) for t in sorted(self.dynamic_types, key=len, reverse=True) if t) + r")\b|"
         dyn_prop_prefix = ""
-        if self.dynamic_properties:
-            dyn_prop_prefix = r"\b(?:" + "|".join(re.escape(p) for p in sorted(self.dynamic_properties, key=len, reverse=True) if p) + r")\b|"
 
         # 1. Python
         if lang == "python":
@@ -594,6 +587,9 @@ class MultiLanguageHighlighter(QSyntaxHighlighter):
             )
             self.unified_regex = re.compile(pattern)
 
+        if self.unified_regex is not None:
+            _STATIC_LANG_REGEXES[lang] = self.unified_regex
+
     def highlightBlock(self, text):
         if not text or not self.unified_regex or self.language in ("text", "binary", "plain"):
             self.setCurrentBlockState(STATE_NONE)
@@ -743,11 +739,29 @@ class MultiLanguageHighlighter(QSyntaxHighlighter):
         sub_str = full_text[start_pos:end_pos]
         fmts = self.formats
         set_fmt = self.setFormat
+        dyn_funcs = self.dynamic_functions
+        dyn_types = self.dynamic_types
+        dyn_props = self.dynamic_properties
 
         for m in self.unified_regex.finditer(sub_str):
             grp = m.lastgroup
-            if grp:
+            if not grp:
+                continue
+            s_m, e_m = m.span(grp)
+            fmt = None
+            if grp == "variable" and (dyn_funcs or dyn_types or dyn_props):
+                tok = sub_str[s_m:e_m]
+                if tok in dyn_funcs:
+                    fmt = fmts.get("function")
+                elif tok in dyn_types:
+                    fmt = fmts.get("type")
+                elif tok in dyn_props:
+                    fmt = fmts.get("property")
+            elif grp in ("type", "type2") and dyn_funcs:
+                tok = sub_str[s_m:e_m]
+                if tok in dyn_funcs:
+                    fmt = fmts.get("function")
+            if fmt is None:
                 fmt = fmts.get(grp)
-                if fmt:
-                    s_m, e_m = m.span(grp)
-                    set_fmt(start_pos + s_m, e_m - s_m, fmt)
+            if fmt:
+                set_fmt(start_pos + s_m, e_m - s_m, fmt)

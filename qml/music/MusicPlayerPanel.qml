@@ -18,6 +18,18 @@ Rectangle {
     property string playbackOrigin: "feed" // "feed", "search", "playlist", "liked"
     property bool showInfoCard: false
     property bool isCurrentLiked: false
+    property var likedMap: ({})
+
+    function _syncLikedMap(songs) {
+        var nextMap = {};
+        if (songs && songs.length > 0) {
+            for (var i = 0; i < songs.length; i++) {
+                var vid = songs[i] && songs[i].videoId ? songs[i].videoId : "";
+                if (vid) nextMap[vid] = true;
+            }
+        }
+        root.likedMap = nextMap;
+    }
 
     // Playlists State
     property string selectedPlaylistId: ""
@@ -58,12 +70,15 @@ Rectangle {
         if (typeof musicPlayer !== "undefined" && musicPlayer) {
             root.playbackState = musicPlayer.playbackState || "stopped";
             root.isAudioStalled = (musicPlayer.audioStalled !== undefined) ? musicPlayer.audioStalled : false;
+            if (musicPlayer.get_liked_songs) {
+                root._syncLikedMap(musicPlayer.get_liked_songs());
+            }
             if (musicPlayer.currentVideoId) {
                 root.currentVideoId = musicPlayer.currentVideoId;
                 root.currentTitle = musicPlayer.currentTitle || "No Track Selected";
                 root.currentArtist = musicPlayer.currentArtist || "Ready to Play";
                 root.totalDurationSec = musicPlayer.currentDuration || 210;
-                root.isCurrentLiked = musicPlayer.is_liked ? musicPlayer.is_liked(root.currentVideoId) : false;
+                root.isCurrentLiked = Boolean(root.likedMap[root.currentVideoId]) || (musicPlayer.is_liked ? musicPlayer.is_liked(root.currentVideoId) : false);
             }
         }
         root.loadPlaylists();
@@ -88,9 +103,20 @@ Rectangle {
 
             property real timePhase: 0.0
 
+            onVisibleChanged: {
+                if (visible) dreamyBgCanvas.requestPaint();
+            }
+
+            Connections {
+                target: root
+                function onPlaybackStateChanged() {
+                    if (root.visible) dreamyBgCanvas.requestPaint();
+                }
+            }
+
             Timer {
                 interval: 40
-                running: true
+                running: root.playbackState === "playing" && root.visible && Qt.application.state === Qt.ApplicationActive
                 repeat: true
                 onTriggered: {
                     dreamyBgCanvas.timePhase += 0.007; // ultra-smooth, slow dreamy breathing speed
@@ -166,8 +192,6 @@ Rectangle {
         onTriggered: {
             if (root.currentPositionSec < root.totalDurationSec) {
                 root.currentPositionSec += 1;
-            } else {
-                root.playNextSong();
             }
         }
     }
@@ -236,8 +260,9 @@ Rectangle {
         }
 
         function onLikedSongsChanged(songs) {
-            if (typeof musicPlayer !== "undefined" && musicPlayer && root.currentVideoId) {
-                root.isCurrentLiked = musicPlayer.is_liked(root.currentVideoId);
+            root._syncLikedMap(songs);
+            if (root.currentVideoId) {
+                root.isCurrentLiked = Boolean(root.likedMap[root.currentVideoId]);
             }
             if (root.activeCategory === "liked") {
                 songListModel.clear();
@@ -274,8 +299,12 @@ Rectangle {
         }
 
         function onCurrentSongChanged(title, artist, videoId, duration) {
-            root.currentTitle = title;
-            root.currentArtist = artist;
+            var isPlaceholder = Boolean(title && title.indexOf("Track ") === 0);
+            var hasRealLocal = Boolean(root.currentVideoId === videoId && root.currentTitle && root.currentTitle !== "No Track Selected" && root.currentTitle.indexOf("Track ") !== 0);
+            if (!isPlaceholder || !hasRealLocal) {
+                root.currentTitle = title;
+                root.currentArtist = artist;
+            }
             root.currentVideoId = videoId;
             root.totalDurationSec = duration || 210;
             root.currentPositionSec = 0;
@@ -285,7 +314,7 @@ Rectangle {
             }
             if (typeof musicPlayer !== "undefined" && musicPlayer && musicPlayer.coverUrl) {
                 root.currentCoverUrl = musicPlayer.coverUrl;
-            } else {
+            } else if (!hasRealLocal) {
                 root.currentCoverUrl = "";
             }
         }
@@ -496,7 +525,7 @@ Rectangle {
 
                             Timer {
                                 interval: 40
-                                running: freqCanvas.isPlaying
+                                running: freqCanvas.isPlaying && root.viewMode === "player" && root.visible && Qt.application.state === Qt.ApplicationActive
                                 repeat: true
                                 onTriggered: {
                                     freqCanvas.phase += 0.15;
@@ -840,19 +869,15 @@ Rectangle {
                     RowLayout {
                         anchors.fill: parent
                         anchors.margins: 2
-                        spacing: 2
+                        spacing: 0
 
-                        Rectangle {
+                        Item {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            radius: (theme && theme.currentTheme === "glass") ? 5 : 2
-                            border.width: (theme && theme.currentTheme === "glass") ? 1 : 0
-                            border.color: (theme && theme.currentTheme === "glass") ? (root.activeCategory === "feed" ? "#40ffffff" : "#14ffffff") : "transparent"
-                            color: root.activeCategory === "feed" ? (theme ? theme.bgSurfaceActive : "#2a2d2e") : "transparent"
 
                             Row {
                                 anchors.centerIn: parent
-                                spacing: 3
+                                spacing: 4
 
                                 VectorIcon {
                                     name: "sparkles"
@@ -884,17 +909,20 @@ Rectangle {
                             }
                         }
 
-                        Rectangle {
+                        Text {
+                            text: "|"
+                            color: (theme && theme.textMuted) ? Qt.rgba(1, 1, 1, 0.22) : "#444444"
+                            font.pixelSize: 11
+                            Layout.alignment: Qt.AlignVCenter
+                        }
+
+                        Item {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            radius: (theme && theme.currentTheme === "glass") ? 5 : 2
-                            border.width: (theme && theme.currentTheme === "glass") ? 1 : 0
-                            border.color: (theme && theme.currentTheme === "glass") ? (root.activeCategory === "liked" ? "#40ffffff" : "#14ffffff") : "transparent"
-                            color: root.activeCategory === "liked" ? (theme ? theme.bgSurfaceActive : "#2a2d2e") : "transparent"
 
                             Row {
                                 anchors.centerIn: parent
-                                spacing: 3
+                                spacing: 4
 
                                 VectorIcon {
                                     name: "heart-filled"
@@ -922,17 +950,20 @@ Rectangle {
                             }
                         }
 
-                        Rectangle {
+                        Text {
+                            text: "|"
+                            color: (theme && theme.textMuted) ? Qt.rgba(1, 1, 1, 0.22) : "#444444"
+                            font.pixelSize: 11
+                            Layout.alignment: Qt.AlignVCenter
+                        }
+
+                        Item {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            radius: (theme && theme.currentTheme === "glass") ? 5 : 2
-                            border.width: (theme && theme.currentTheme === "glass") ? 1 : 0
-                            border.color: (theme && theme.currentTheme === "glass") ? (root.activeCategory === "playlists" ? "#40ffffff" : "#14ffffff") : "transparent"
-                            color: root.activeCategory === "playlists" ? (theme ? theme.bgSurfaceActive : "#2a2d2e") : "transparent"
 
                             Row {
                                 anchors.centerIn: parent
-                                spacing: 3
+                                spacing: 4
 
                                 VectorIcon {
                                     name: "disc"
@@ -996,7 +1027,7 @@ Rectangle {
                             Text {
                                 anchors.fill: parent
                                 verticalAlignment: Text.AlignVCenter
-                                text: "Search songs / artists..."
+                                text: "Search"
                                 color: theme ? theme.textMuted : "#656565"
                                 font.pixelSize: 11
                                 font.family: theme ? theme.fontFamilyUi : "sans-serif"
@@ -1352,6 +1383,7 @@ Rectangle {
                                             Image {
                                                 anchors.fill: parent
                                                 source: (model.coverUrl && model.coverUrl.length > 0) ? model.coverUrl : ""
+                                                sourceSize: Qt.size(96, 96)
                                                 fillMode: Image.PreserveAspectCrop
                                                 asynchronous: true
                                                 cache: true
@@ -1393,7 +1425,7 @@ Rectangle {
                                             name: "heart-filled"
                                             size: 9
                                             color: "#b85d6e"
-                                            visible: (typeof musicPlayer !== "undefined" && musicPlayer && musicPlayer.is_liked) ? musicPlayer.is_liked(model.videoId) : false
+                                            visible: Boolean(root.likedMap[model.videoId])
                                         }
                                     }
 
@@ -1487,6 +1519,7 @@ Rectangle {
                                             Image {
                                                 anchors.fill: parent
                                                 source: (model.coverUrl && model.coverUrl.length > 0) ? model.coverUrl : ""
+                                                sourceSize: Qt.size(96, 96)
                                                 fillMode: Image.PreserveAspectCrop
                                                 asynchronous: true
                                                 cache: true
@@ -1653,6 +1686,7 @@ Rectangle {
                                             Image {
                                                 anchors.fill: parent
                                                 source: (model.coverUrl && model.coverUrl.length > 0) ? model.coverUrl : ""
+                                                sourceSize: Qt.size(96, 96)
                                                 fillMode: Image.PreserveAspectCrop
                                                 asynchronous: true
                                                 cache: true
@@ -1701,7 +1735,7 @@ Rectangle {
                                             name: "heart-filled"
                                             size: 9
                                             color: "#b85d6e"
-                                            visible: (typeof musicPlayer !== "undefined" && musicPlayer && musicPlayer.is_liked) ? musicPlayer.is_liked(model.videoId) : false
+                                            visible: Boolean(root.likedMap[model.videoId])
                                         }
 
                                         // Remove track from playlist button (x)
@@ -1975,20 +2009,29 @@ Rectangle {
     function searchMusic() {
         var q = musicSearchInput.text.trim();
         if (!q) return;
+        var ytMatch = q.match(/(?:https?:\/\/)?(?:(?:www|m|music)\.)?(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|live\/|embed\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/i);
+        if (ytMatch && ytMatch[1]) {
+            root.playSong(ytMatch[1], "", "", 0, "search");
+            return;
+        }
         if (typeof musicPlayer !== "undefined" && musicPlayer && musicPlayer.search_music) {
             musicPlayer.search_music(q);
         }
     }
 
     function playSong(vid, title, artist, dur, origin) {
+        if (!vid || typeof vid !== "string") {
+            return;
+        }
         if (origin) {
             root.playbackOrigin = origin;
         }
-        root.currentVideoId = vid;
+        root.currentVideoId = String(vid);
         root.currentTitle = title || "Track";
         root.currentArtist = artist || "Artist";
         root.totalDurationSec = dur || 210;
         root.currentPositionSec = 0;
+        root.currentCoverUrl = "";
         root.viewMode = "player";
         root.playbackState = "loading";
 
@@ -2009,8 +2052,14 @@ Rectangle {
             musicPlayer.prepare_similar_songs(vid, root.currentTitle, root.currentArtist);
         }
 
-        if (typeof musicPlayer !== "undefined" && musicPlayer && musicPlayer.play_song) {
-            musicPlayer.play_song(vid);
+        if (typeof musicPlayer !== "undefined" && musicPlayer) {
+            if (musicPlayer.play_song_with_metadata) {
+                musicPlayer.play_song_with_metadata(vid, root.currentTitle, root.currentArtist, root.totalDurationSec, root.currentCoverUrl);
+            } else if (musicPlayer.play_song) {
+                musicPlayer.play_song(vid);
+            } else {
+                root.playbackState = "playing";
+            }
         } else {
             root.playbackState = "playing";
         }

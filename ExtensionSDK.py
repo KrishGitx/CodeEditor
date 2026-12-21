@@ -10,10 +10,11 @@ import sys
 import time
 import json
 import uuid
+import inspect
 import threading
 import subprocess
 import platform
-from typing import Dict, List, Optional, Any, Callable, Union
+from typing import Dict, List, Optional, Any, Callable, Tuple, Union
 
 # Global registry of active SDK instances
 _active_contexts: Dict[str, 'DGXExtensionContext'] = {}
@@ -939,11 +940,18 @@ class MouseEngine:
     """
     def __init__(self, context: 'DGXExtensionContext'):
         self._ctx = context
-        self._scroll_callbacks: List[Callable] = []
+        self._scroll_callbacks: List[Tuple[Callable, int]] = []
         self._click_callbacks: List[Callable] = []
         self._listener = None
 
-    def on_scroll(self, callback: Callable) -> 'MouseEngine':
+    @staticmethod
+    def _callback_arity(callback: Callable) -> int:
+        try:
+            return len(inspect.signature(callback).parameters)
+        except Exception:
+            return 4
+
+    def on_scroll(self, callback: Callable, global_hook: bool = False) -> 'MouseEngine':
         """Registers a listener for mouse scroll / wheel events.
         
         Args:
@@ -951,11 +959,15 @@ class MouseEngine:
                       Accepts (x: int, y: int, dx: int, dy: int) or (dx: int, dy: int) or (dy: int).
                       dy > 0: Scrolled UP (e.g. increase volume)
                       dy < 0: Scrolled DOWN (e.g. decrease volume)
+            global_hook: If True, also installs an OS-wide low-level mouse hook via pynput (opt-in: FRZ-004).
+                         Default False uses in-app Qt wheel dispatch with zero OS hook latency.
         """
-        self._scroll_callbacks.append(callback)
+        arity = self._callback_arity(callback)
+        self._scroll_callbacks.append((callback, arity))
         if hasattr(self._ctx._manager, "register_mouse_scroll_listener"):
             self._ctx._manager.register_mouse_scroll_listener(self._ctx.extension_id, callback)
-        self._ensure_global_hook()
+        if global_hook:
+            self._ensure_global_hook()
         return self
 
     def on_click(self, callback: Callable) -> 'MouseEngine':
@@ -983,11 +995,8 @@ class MouseEngine:
         try:
             from pynput import mouse as pynput_mouse
             def _on_scroll(x, y, dx, dy):
-                for cb in list(self._scroll_callbacks):
+                for cb, num_params in list(self._scroll_callbacks):
                     try:
-                        import inspect
-                        sig = inspect.signature(cb)
-                        num_params = len(sig.parameters)
                         if num_params >= 4:
                             cb(x, y, dx, dy)
                         elif num_params == 2:
@@ -1114,42 +1123,79 @@ class TimerEngine:
     """Asynchronous timers and delayed calls."""
     def __init__(self, context: 'DGXExtensionContext'):
         self._ctx = context
-        self._timers: Dict[int, threading.Timer] = {}
+        self._timers: Dict[int, Any] = {}
+        self._lock = threading.Lock()
         self._id_counter = 0
 
     def set_timeout(self, callback: Callable, delay_ms: int) -> int:
-        self._id_counter += 1
-        tid = self._id_counter
-        t = threading.Timer(delay_ms / 1000.0, callback)
-        self._timers[tid] = t
+        with self._lock:
+            self._id_counter += 1
+            tid = self._id_counter
+
+        def _wrapped():
+            try:
+                callback()
+            finally:
+                with self._lock:
+                    self._timers.pop(tid, None)
+
+        t = threading.Timer(max(0.0, delay_ms / 1000.0), _wrapped)
+        with self._lock:
+            self._timers[tid] = t
         t.daemon = True
         t.start()
         return tid
 
     def set_interval(self, callback: Callable, interval_ms: int) -> int:
-        self._id_counter += 1
-        tid = self._id_counter
-        active = [True]
+        with self._lock:
+            self._id_counter += 1
+            tid = self._id_counter
+        stop_event = threading.Event()
+        with self._lock:
+            self._timers[tid] = stop_event
+        delay_sec = max(0.001, interval_ms / 1000.0)
 
         def loop():
-            while active[0]:
-                time.sleep(interval_ms / 1000.0)
-                if not active[0]:
-                    break
-                try:
-                    callback()
-                except Exception as e:
-                    print(f"[ExtensionSDK] Interval callback error: {e}")
-                    break
+            try:
+                while not stop_event.wait(delay_sec):
+                    if stop_event.is_set():
+                        break
+                    try:
+                        callback()
+                    except Exception as e:
+                        print(f"[ExtensionSDK] Interval callback error: {e}")
+                        break
+            finally:
+                with self._lock:
+                    if self._timers.get(tid) is stop_event:
+                        self._timers.pop(tid, None)
 
         th = threading.Thread(target=loop, daemon=True)
         th.start()
         return tid
 
     def clear_timer(self, timer_id: int):
-        t = self._timers.pop(timer_id, None)
-        if t:
-            t.cancel()
+        with self._lock:
+            entry = self._timers.pop(timer_id, None)
+        if entry is None:
+            return
+        if isinstance(entry, threading.Event):
+            entry.set()
+        elif hasattr(entry, "cancel"):
+            entry.cancel()
+
+    def cleanup(self):
+        with self._lock:
+            entries = list(self._timers.values())
+            self._timers.clear()
+        for entry in entries:
+            try:
+                if isinstance(entry, threading.Event):
+                    entry.set()
+                elif hasattr(entry, "cancel"):
+                    entry.cancel()
+            except Exception:
+                pass
 
 
 class EditorBridge:

@@ -27,6 +27,8 @@ class ChatGPTClient:
             return
         self.headless = headless
         self._task_queue = queue.Queue()
+        self._cancel_event = threading.Event()
+        self._browser_process_pid = None
         self.is_connected = False
         self._thread = threading.Thread(target=self._worker_loop, daemon=True)
         self._thread.start()
@@ -45,77 +47,60 @@ class ChatGPTClient:
                 from playwright.sync_api import sync_playwright
                 if not playwright:
                     playwright = sync_playwright().start()
-                if not context:
-                    cache_dir = os.path.join(os.path.expanduser("~"), ".dgx_studio", "ai_browser_cache")
-                    os.makedirs(cache_dir, exist_ok=True)
-                    launch_args = [
-                        "--disable-blink-features=AutomationControlled",
-                        "--no-sandbox",
-                        "--disable-setuid-sandbox",
-                        "--disable-dev-shm-usage",
-                        "--disable-extensions",
-                        "--disable-gpu",
-                        "--disable-background-networking",
-                        "--disable-default-apps",
-                        "--disable-sync",
-                        "--no-first-run",
-                        "--no-default-browser-check",
-                        "--disable-features=TranslateUI",
-                        "--disable-background-timer-throttling",
-                        "--disable-renderer-backgrounding",
-                        "--blink-settings=imagesEnabled=false",
-                    ]
-                    ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"
+                launch_args = [
+                    "--disable-blink-features=AutomationControlled",
+                    "--no-sandbox",
+                    "--disable-setuid-sandbox",
+                    "--disable-dev-shm-usage",
+                    "--disable-extensions",
+                    "--disable-gpu",
+                    "--disable-background-networking",
+                    "--disable-default-apps",
+                    "--disable-sync",
+                    "--no-first-run",
+                    "--no-default-browser-check",
+                    "--disable-features=TranslateUI",
+                    "--blink-settings=imagesEnabled=false",
+                ]
+                ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"
+                if not browser:
+                    browser = playwright.chromium.launch(headless=self.headless, args=launch_args)
                     try:
-                        context = playwright.chromium.launch_persistent_context(
-                            user_data_dir=cache_dir,
-                            headless=self.headless,
-                            args=launch_args,
-                            user_agent=ua,
-                            viewport={"width": 1920, "height": 1080},
-                            locale="en-US",
-                            timezone_id="Asia/Kolkata",
-                        )
-                        page = context.pages[0] if context.pages else context.new_page()
+                        impl_proc = getattr(getattr(browser, "_impl_obj", None), "_browser_process", None)
+                        if impl_proc and getattr(impl_proc, "pid", None):
+                            self._browser_process_pid = impl_proc.pid
                     except Exception:
-                        # Fallback to ephemeral context if cache dir is locked by another instance
-                        if not browser:
-                            browser = playwright.chromium.launch(headless=self.headless, args=launch_args)
-                        context = browser.new_context(
-                            user_agent=ua,
-                            viewport={"width": 1920, "height": 1080},
-                            locale="en-US",
-                            timezone_id="Asia/Kolkata",
-                        )
-                        page = context.new_page()
-
+                        pass
+                if self._cancel_event.is_set():
+                    return False
+                if not context:
+                    context = browser.new_context(
+                        user_agent=ua,
+                        viewport={"width": 1920, "height": 1080},
+                        locale="en-US",
+                        timezone_id="Asia/Kolkata",
+                    )
                 if not page or page.is_closed():
                     page = context.new_page()
 
-                # Block images, fonts, media, and heavy telemetry to cut page load time below 1s
-                def _route_filter(route):
-                    req = route.request
-                    if req.resource_type in ("image", "media", "font", "imageset"):
-                        route.abort()
-                        return
-                    u = req.url.lower()
-                    if any(d in u for d in ("statsig", "sentry.io", "datadoghq", "intercom", "clarity.ms", "doubleclick", "googletagmanager")):
-                        route.abort()
-                        return
-                    route.continue_()
+                    # Block images, fonts, and media to cut page load time and memory usage
+                    def _route_filter(route):
+                        if route.request.resource_type in ("image", "media", "font", "imageset"):
+                            route.abort()
+                        else:
+                            route.continue_()
 
-                try:
-                    page.route("**/*", _route_filter)
-                except Exception:
-                    pass
+                    try:
+                        page.route("**/*", _route_filter)
+                    except Exception:
+                        pass
 
-                if "chatgpt.com" not in (page.url or ""):
-                    page.goto("https://chatgpt.com/", wait_until="commit", timeout=45000)
-                try:
-                    page.wait_for_selector('#prompt-textarea, div[contenteditable="true"], textarea', timeout=8000)
-                except Exception:
-                    pass
-                dismiss_modals(page)
+                    page.goto("https://chatgpt.com/", wait_until="domcontentloaded", timeout=25000)
+                    try:
+                        page.wait_for_selector('html[data-octane-home-behavior-ready], #prompt-textarea', timeout=8000)
+                    except Exception:
+                        pass
+                    dismiss_modals(page)
                 self.is_connected = True
                 print("[CustomApi] Successfully connected to ChatGPT service.")
                 return True
@@ -206,15 +191,20 @@ class ChatGPTClient:
             return None
 
         # Proactively warm browser connection in the background so the first request has zero cold-start delay
-        try:
-            init_browser()
-        except Exception as prewarm_err:
-            print(f"[CustomApi] Background warm-up notice: {prewarm_err}")
+        if not self._cancel_event.is_set():
+            try:
+                init_browser()
+            except Exception as prewarm_err:
+                print(f"[CustomApi] Background warm-up notice: {prewarm_err}")
 
         # Main task loop on dedicated thread
-        while True:
-            task = self._task_queue.get()
+        while not self._cancel_event.is_set():
+            try:
+                task = self._task_queue.get(timeout=0.5)
+            except queue.Empty:
+                continue
             if task is None:
+                self._task_queue.task_done()
                 break
 
             action, args, result_holder, done_event = task
@@ -241,6 +231,7 @@ class ChatGPTClient:
                 elif action == "ask":
                     prompt = args.get("prompt", "")
                     chunk_callback = args.get("chunk_callback", None)
+                    task_cancel = args.get("cancel_event", None)
 
                     def _execute_ask_once():
                         nonlocal page
@@ -250,14 +241,23 @@ class ChatGPTClient:
 
                         dismiss_modals(page)
 
+                        # Ensure Octane/React composer JS is hydrated before interacting
+                        try:
+                            page.wait_for_selector('html[data-octane-home-behavior-ready], #prompt-textarea', timeout=5000)
+                        except Exception:
+                            pass
+
                         # Locate active textbox (wait up to 7.5s for cold-start hydration)
                         textbox = None
                         for _ in range(50):
+                            if self._cancel_event.is_set() or (task_cancel and task_cancel.is_set()):
+                                raise RuntimeError("AI request cancelled.")
                             dismiss_modals(page)
                             textbox = get_active_textbox(page)
                             if textbox:
                                 break
-                            time.sleep(0.15)
+                            if self._cancel_event.wait(0.15):
+                                raise RuntimeError("AI request cancelled.")
 
                         if not textbox:
                             raise RuntimeError("Chat input textbox not found or busy.")
@@ -302,7 +302,10 @@ class ChatGPTClient:
                         full_response = ""
 
                         for _ in range(300):  # up to 45 seconds polling with 0.15s interval
-                            time.sleep(0.15)
+                            if self._cancel_event.is_set() or (task_cancel and task_cancel.is_set()):
+                                raise RuntimeError("AI request cancelled.")
+                            if self._cancel_event.wait(0.15) or (task_cancel and task_cancel.is_set()):
+                                raise RuntimeError("AI request cancelled.")
                             dismiss_modals(page)
 
                             messages = page.locator('[data-message-role="assistant"], [data-message-author-role="assistant"]')
@@ -398,7 +401,7 @@ class ChatGPTClient:
                             if page and not page.is_closed():
                                 page.goto("https://chatgpt.com/", wait_until="domcontentloaded", timeout=20000)
                                 try:
-                                    page.wait_for_selector('#prompt-textarea, div[contenteditable="true"], textarea', timeout=8000)
+                                    page.wait_for_selector('html[data-octane-home-behavior-ready], #prompt-textarea', timeout=8000)
                                 except Exception:
                                     pass
                                 dismiss_modals(page)
@@ -434,18 +437,30 @@ class ChatGPTClient:
         done_event.wait(timeout=50.0)
         return result_holder.get("success", False)
 
-    def reset(self):
+    def reset(self, wait=True):
         result_holder = {}
         done_event = threading.Event()
         self._task_queue.put(("reset", {}, result_holder, done_event))
-        done_event.wait(timeout=15.0)
-        return result_holder.get("success", True)
+        if wait:
+            done_event.wait(timeout=15.0)
+            return result_holder.get("success", True)
+        return True
 
-    def ask(self, prompt, chunk_callback=None):
+    def ask(self, prompt, chunk_callback=None, cancel_event=None):
         result_holder = {}
         done_event = threading.Event()
-        self._task_queue.put(("ask", {"prompt": prompt, "chunk_callback": chunk_callback}, result_holder, done_event))
-        done_event.wait(timeout=60.0)
+        self._task_queue.put((
+            "ask",
+            {"prompt": prompt, "chunk_callback": chunk_callback, "cancel_event": cancel_event},
+            result_holder,
+            done_event
+        ))
+        deadline = time.monotonic() + 60.0
+        while not done_event.wait(timeout=0.15):
+            if self._cancel_event.is_set() or (cancel_event and cancel_event.is_set()):
+                return result_holder.get("response", "")
+            if time.monotonic() >= deadline:
+                break
 
         if "error" in result_holder:
             raise RuntimeError(result_holder["error"])
@@ -453,8 +468,32 @@ class ChatGPTClient:
         return result_holder.get("response", "")
 
     def close(self):
-        self._task_queue.put(None)
+        self._cancel_event.set()
         self.is_connected = False
+        try:
+            self._task_queue.put(None)
+        except Exception:
+            pass
+        if hasattr(self, "_thread") and self._thread and self._thread.is_alive():
+            self._thread.join(timeout=2.0)
+        # Force-kill Chromium browser process if Playwright didn't shut down in time
+        if getattr(self, "_browser_process_pid", None) and getattr(self, "_thread", None) and self._thread.is_alive():
+            try:
+                if sys.platform == "win32":
+                    import subprocess
+                    subprocess.run(
+                        ["taskkill", "/F", "/T", "/PID", str(self._browser_process_pid)],
+                        capture_output=True,
+                        timeout=2.0
+                    )
+                else:
+                    import signal
+                    os.kill(self._browser_process_pid, signal.SIGKILL)
+            except Exception:
+                pass
+        with ChatGPTClient._lock:
+            if ChatGPTClient._instance is self:
+                ChatGPTClient._instance = None
 
 
 if __name__ == "__main__":

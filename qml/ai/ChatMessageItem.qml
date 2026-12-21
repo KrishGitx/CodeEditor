@@ -35,9 +35,9 @@ Item {
         return CodeExtractor.extractCodeFromMarkdown(root.contentText, root.languageId);
     }
 
-    readonly property string extractedCode: getCleanCode()
-    readonly property bool hasUsableCode: extractedCode.trim().length > 0
-    readonly property var segments: CodeExtractor.parseMarkdownSegments(root.contentText)
+    readonly property string extractedCode: root.isStreaming ? "" : getCleanCode()
+    readonly property bool hasUsableCode: !root.isStreaming && extractedCode.trim().length > 0
+    readonly property var segments: root.isStreaming ? [] : CodeExtractor.parseMarkdownSegments(root.contentText)
 
     ColumnLayout {
         id: contentColumn
@@ -60,6 +60,50 @@ Item {
             }
 
             Item { Layout.fillWidth: true }
+
+            // Copy full AI message button
+            Rectangle {
+                id: msgCopyBtnRect
+                property bool isCopied: false
+                visible: root.role === "assistant" && !root.isStreaming && root.contentText.length > 0
+                Layout.preferredWidth: msgCopyText.implicitWidth + 10
+                Layout.preferredHeight: 18
+                radius: 2
+                color: msgCopyMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent"
+
+                Timer {
+                    id: resetMsgCopyTimer
+                    interval: 1800
+                    repeat: false
+                    onTriggered: msgCopyBtnRect.isCopied = false
+                }
+
+                Text {
+                    id: msgCopyText
+                    anchors.centerIn: parent
+                    text: msgCopyBtnRect.isCopied ? "Copied" : "Copy"
+                    color: msgCopyBtnRect.isCopied ? "#4ec9b0" : (msgCopyMa.containsMouse ? (theme ? theme.textBright : "#ffffff") : (theme ? theme.textSecondary : "#858585"))
+                    font.pixelSize: 10
+                    font.family: theme ? theme.fontFamilyUi : "sans-serif"
+                }
+
+                MouseArea {
+                    id: msgCopyMa
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        if (typeof backend !== "undefined" && backend && backend.copy_to_clipboard) {
+                            backend.copy_to_clipboard(root.contentText);
+                        } else if (typeof extensionManager !== "undefined" && extensionManager && extensionManager.copy_to_clipboard) {
+                            extensionManager.copy_to_clipboard(root.contentText);
+                        }
+                        root.copyCodeRequested(root.contentText);
+                        msgCopyBtnRect.isCopied = true;
+                        resetMsgCopyTimer.restart();
+                    }
+                }
+            }
 
             // Replace Selection button - ONLY when AI request was made from an editor code selection with valid replacement code
             Rectangle {
@@ -115,6 +159,19 @@ Item {
                 anchors.margins: 8
                 spacing: 8
 
+                TextEdit {
+                    id: streamingRawTextEdit
+                    visible: root.isStreaming && root.contentText.length > 0
+                    Layout.fillWidth: true
+                    text: root.contentText
+                    color: theme ? theme.textPrimary : "#cccccc"
+                    font.pixelSize: 12
+                    font.family: theme ? theme.fontFamilyUi : "sans-serif"
+                    wrapMode: TextEdit.Wrap
+                    readOnly: true
+                    selectByMouse: true
+                }
+
                 Repeater {
                     model: root.segments
                     delegate: ColumnLayout {
@@ -130,6 +187,7 @@ Item {
                             id: regularTextEdit
                             visible: !segmentItem.isCode && segData.text.length > 0
                             Layout.fillWidth: true
+                            textFormat: TextEdit.MarkdownText
                             text: segData ? segData.text : ""
                             color: theme ? theme.textPrimary : "#cccccc"
                             font.pixelSize: 12
@@ -181,6 +239,8 @@ Item {
                                     Rectangle {
                                         id: copyBtnRect
                                         property bool isCopied: false
+                                        Layout.preferredWidth: copyContentRow.implicitWidth + 10
+                                        Layout.preferredHeight: 18
                                         width: copyContentRow.implicitWidth + 10
                                         height: 18
                                         radius: 2
@@ -234,6 +294,8 @@ Item {
                                     // Insert Button
                                     Rectangle {
                                         id: insertBtnRect
+                                        Layout.preferredWidth: insertContentRow.implicitWidth + 12
+                                        Layout.preferredHeight: 18
                                         width: insertContentRow.implicitWidth + 12
                                         height: 18
                                         radius: 2

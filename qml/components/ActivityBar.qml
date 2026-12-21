@@ -313,69 +313,9 @@ Rectangle {
                         color: (typeof theme !== "undefined" && theme && theme.borderSubtle) ? theme.borderSubtle : "#383838"
                     }
                 }
-                Menu {
-                    id: themesSubMenu
-                    title: "Themes"
-                    enter: Transition {
-                        NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
-                        NumberAnimation { property: "scale"; from: 0.95; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
-                    }
-                    exit: Transition {
-                        NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 60; easing.type: Easing.InQuad }
-                        NumberAnimation { property: "scale"; from: 1.0; to: 0.96; duration: 60; easing.type: Easing.InQuad }
-                    }
-                    background: Rectangle {
-                        implicitWidth: 190
-                        color: (typeof theme !== "undefined" && theme && theme.bgPopup && theme.bgPopup !== "#000000") ? theme.bgPopup : "#221e25"
-                        border.color: (typeof theme !== "undefined" && theme && theme.borderSubtle) ? theme.borderSubtle : "#4a4a52"
-                        border.width: 1
-                        radius: 5
-                    }
-                    Instantiator {
-                        model: (typeof theme !== "undefined" && theme && theme.availableThemes) ? theme.availableThemes : []
-                        onObjectAdded: function(index, object) { themesSubMenu.insertItem(index, object); }
-                        onObjectRemoved: function(index, object) { themesSubMenu.removeItem(object); }
-                        delegate: MenuItem {
-                            id: themeSubItem
-                            implicitHeight: 28
-                            implicitWidth: 190
-                            text: (modelData && modelData.name) ? modelData.name : ""
-                            onTriggered: {
-                                if (typeof theme !== "undefined" && theme && modelData) {
-                                    theme.setTheme(modelData.id);
-                                }
-                            }
-                            contentItem: RowLayout {
-                                anchors.fill: parent
-                                anchors.leftMargin: 12
-                                anchors.rightMargin: 12
-                                spacing: 8
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: themeSubItem.text
-                                    color: themeSubItem.highlighted ? (theme ? theme.textBright : "#ffffff") : (theme ? theme.textPrimary : "#cccccc")
-                                    font.pixelSize: 12
-                                    font.family: (typeof theme !== "undefined" && theme && theme.fontFamilyUi) ? theme.fontFamilyUi : "Segoe UI, sans-serif"
-                                    font.bold: (typeof theme !== "undefined" && theme && theme.currentTheme === (modelData ? modelData.id : ""))
-                                    verticalAlignment: Text.AlignVCenter
-                                }
-                                Text {
-                                    text: (typeof theme !== "undefined" && theme && theme.currentTheme === (modelData ? modelData.id : "")) ? "✓" : ""
-                                    color: theme ? theme.accent : "#38bdf8"
-                                    font.pixelSize: 12
-                                    font.bold: true
-                                    verticalAlignment: Text.AlignVCenter
-                                    visible: text.length > 0
-                                }
-                            }
-                            background: Rectangle {
-                                anchors.fill: parent
-                                anchors.margins: 1
-                                radius: 3
-                                color: themeSubItem.highlighted ? (theme ? theme.bgSelected : "#04395e") : "transparent"
-                            }
-                        }
-                    }
+                MenuItem {
+                    text: "Themes"
+                    onTriggered: root.themesRequested()
                 }
 
                 delegate: MenuItem {

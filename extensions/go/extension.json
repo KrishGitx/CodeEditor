@@ -4,10 +4,17 @@
   "version": "1.0.0",
   "description": "Go language support and gofmt provider",
   "author": "DGX Studio",
-  "languages": ["go"],
-  "extensions": [".go"],
+  "languages": [
+    "go"
+  ],
+  "extensions": [
+    ".go"
+  ],
   "formatter": {
-    "supportedLanguages": ["go", "golang"],
+    "supportedLanguages": [
+      "go",
+      "golang"
+    ],
     "provider": "gofmt",
     "type": "cli",
     "executable": "gofmt",
@@ -20,5 +27,6 @@
       "docsUrl": "https://go.dev/doc/install",
       "instructions": "Install the official Go distribution which includes gofmt."
     }
-  }
+  },
+  "icon": "terminal"
 }

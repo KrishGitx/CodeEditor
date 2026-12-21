@@ -15,8 +15,13 @@ Rectangle {
     property bool explorerVisible: true
     property bool terminalVisible: false
     property bool aiVisible: false
+    property bool fileLauncherOpen: false
+    property string activePopoverMenu: ""
     property var theme: (typeof appTheme !== "undefined" && appTheme) ? appTheme : null
+    readonly property bool anyMenuOpen: fileLauncherOpen || activePopoverMenu !== ""
 
+    signal fileLauncherRequested()
+    signal menuPopoverRequested(string menuName, real anchorX)
     signal newFileRequested()
     signal openFileRequested()
     signal openFolderRequested()
@@ -43,6 +48,76 @@ Rectangle {
     signal runFileRequested()
     signal presetSelected(string presetName)
     signal themeSelected(string themeName)
+
+    readonly property var fileMenuOptions: [
+        { type: "item", label: "New File", shortcut: "Ctrl+N", actionId: "newFile" },
+        { type: "item", label: "Open File...", shortcut: "Ctrl+O", actionId: "openFile" },
+        { type: "item", label: "Open Folder...", shortcut: "Ctrl+Shift+O", actionId: "openFolder" },
+        { type: "recent_submenu", label: "Open Recent" },
+        { type: "separator" },
+        { type: "item", label: "Save", shortcut: "Ctrl+S", actionId: "save" },
+        { type: "item", label: "Save As...", shortcut: "Ctrl+Shift+S", actionId: "saveAs" },
+        { type: "separator" },
+        { type: "item", label: "Close Tab", shortcut: "Ctrl+W", actionId: "closeTab" },
+        { type: "item", label: "Exit", shortcut: "Alt+F4", actionId: "exit" }
+    ]
+
+    readonly property var editMenuOptions: [
+        { type: "item", label: "Undo", shortcut: "Ctrl+Z", actionId: "undo" },
+        { type: "item", label: "Redo", shortcut: "Ctrl+Y", actionId: "redo" },
+        { type: "separator" },
+        { type: "item", label: "Find", shortcut: "Ctrl+F", actionId: "find" },
+        { type: "item", label: "Replace", shortcut: "Ctrl+H", actionId: "replace" },
+        { type: "item", label: "Format Document", shortcut: "Shift+Alt+F", actionId: "format" }
+    ]
+
+    readonly property var viewMenuOptions: [
+        { type: "item", label: "Live Web Preview", shortcut: "Ctrl+Shift+V", actionId: "webPreview" },
+        { type: "item", label: "Architecture Whiteboard", shortcut: "Ctrl+Alt+W", actionId: "whiteboard" },
+        { type: "item", label: "Split Editor Side-by-Side", shortcut: "Ctrl+\\", actionId: "splitEditor" },
+        { type: "item", label: "Inline Color Picker", shortcut: "Ctrl+Shift+C", actionId: "colorPicker" },
+        { type: "separator" },
+        { type: "item", label: "Toggle Explorer", shortcut: "Ctrl+B", actionId: "toggleExplorer" },
+        { type: "item", label: "Toggle Terminal", shortcut: "Ctrl+`", actionId: "toggleTerminal" },
+        { type: "item", label: "Toggle AI Panel", shortcut: "", actionId: "toggleAi" },
+        { type: "item", label: "Toggle Music Panel", shortcut: "", actionId: "toggleMusic" },
+        { type: "item", label: "Zen Mode", shortcut: "Ctrl+Shift+Z", actionId: "toggleZen" },
+        { type: "separator" },
+        { type: "item", label: "Extensions...", shortcut: "Ctrl+Shift+X", actionId: "extensions" },
+        { type: "item", label: "Preferences...", shortcut: "Ctrl+,", actionId: "settings" }
+    ]
+
+    readonly property var runMenuOptions: [
+        { type: "item", label: "Run Active File", shortcut: "F5", actionId: "runFile" },
+        { type: "item", label: "Open Terminal", shortcut: "Ctrl+`", actionId: "toggleTerminal" }
+    ]
+
+    function dispatchMenuAction(actionId) {
+        if (actionId === "newFile") root.newFileRequested();
+        else if (actionId === "openFile") root.openFileRequested();
+        else if (actionId === "openFolder") root.openFolderRequested();
+        else if (actionId === "save") root.saveRequested();
+        else if (actionId === "saveAs") root.saveAsRequested();
+        else if (actionId === "closeTab") root.closeTabRequested();
+        else if (actionId === "exit") Qt.quit();
+        else if (actionId === "undo") root.undoRequested();
+        else if (actionId === "redo") root.redoRequested();
+        else if (actionId === "find") root.findRequested();
+        else if (actionId === "replace") root.replaceRequested();
+        else if (actionId === "format") root.formatRequested();
+        else if (actionId === "webPreview") root.openWebPreviewRequested();
+        else if (actionId === "whiteboard") root.toggleWhiteboardRequested();
+        else if (actionId === "splitEditor") root.toggleSplitEditorRequested();
+        else if (actionId === "colorPicker") root.openColorPickerRequested();
+        else if (actionId === "toggleExplorer") root.toggleExplorerRequested();
+        else if (actionId === "toggleTerminal") root.toggleTerminalRequested();
+        else if (actionId === "toggleAi") root.toggleAiRequested();
+        else if (actionId === "toggleMusic") root.toggleMusicRequested();
+        else if (actionId === "toggleZen") root.toggleZenRequested();
+        else if (actionId === "extensions") root.extensionsRequested();
+        else if (actionId === "settings") root.settingsRequested();
+        else if (actionId === "runFile") root.runFileRequested();
+    }
 
     height: 32
     color: theme ? theme.bgHeader : "#181818"
@@ -116,13 +191,13 @@ Rectangle {
             spacing: 2
             z: 10
 
-            // File Menu
+            // File Launcher Trigger (Photoshop / Premiere Pro style Start Hub)
             Rectangle {
                 id: fileBtn
                 width: fileText.contentWidth + 14
                 height: 24
                 radius: theme ? theme.radiusSm : 2
-                color: fileMenu.visible ? (theme ? theme.bgSurfaceActive : "#37373d") : (fileMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent")
+                color: root.fileLauncherOpen ? (theme ? theme.bgSurfaceActive : "#37373d") : (fileMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent")
 
                 Text {
                     id: fileText
@@ -138,140 +213,17 @@ Rectangle {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: fileMenu.open()
-                }
-
-                Menu {
-                    id: fileMenu
-                    y: fileBtn.height + 2
-                    enter: Transition {
-                        NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
-                        NumberAnimation { property: "scale"; from: 0.95; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
-                    }
-                    exit: Transition {
-                        NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 60; easing.type: Easing.InQuad }
-                        NumberAnimation { property: "scale"; from: 1.0; to: 0.96; duration: 60; easing.type: Easing.InQuad }
-                    }
-                    background: Rectangle {
-                        implicitWidth: 230
-                        color: (theme && theme.bgPopup && theme.bgPopup !== "#130F15" && theme.bgPopup !== "#000000") ? theme.bgPopup : "#221e25"
-                        border.color: "#4a4a52"
-                        border.width: 1
-                        radius: 4
-                    }
-
-                    Action { text: "New File\tCtrl+N"; onTriggered: root.newFileRequested() }
-                    Action { text: "Open File...\tCtrl+O"; onTriggered: root.openFileRequested() }
-                    Action { text: "Open Folder...\tCtrl+Shift+O"; onTriggered: root.openFolderRequested() }
-                    Menu {
-                        title: "Open Recent"
-                        id: recentProjectsMenu
-                            enter: Transition {
-                                NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
-                                NumberAnimation { property: "scale"; from: 0.95; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
-                            }
-                            exit: Transition {
-                                NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 60; easing.type: Easing.InQuad }
-                                NumberAnimation { property: "scale"; from: 1.0; to: 0.96; duration: 60; easing.type: Easing.InQuad }
-                            }
-                        background: Rectangle {
-                            implicitWidth: 200
-                            color: (theme && theme.bgPopup && theme.bgPopup !== "#130F15" && theme.bgPopup !== "#000000") ? theme.bgPopup : "#221e25"
-                            border.color: "#4a4a52"
-                            border.width: 1
-                            radius: 4
-                        }
-                        delegate: MenuItem {
-                            id: recentItm
-                            implicitHeight: 28
-                            implicitWidth: 200
-                            contentItem: Text {
-                                text: recentItm.text
-                                color: recentItm.highlighted ? (theme ? theme.textBright : "#ffffff") : (theme ? theme.textPrimary : "#cccccc")
-                                font.pixelSize: 12
-                                font.family: theme ? theme.fontFamilyUi : "sans-serif"
-                                verticalAlignment: Text.AlignVCenter
-                                leftPadding: 10
-                                rightPadding: 10
-                                elide: Text.ElideMiddle
-                            }
-                            background: Rectangle {
-                                color: recentItm.highlighted ? (theme ? theme.bgSelected : "#04395e") : "transparent"
-                            }
-                        }
-                        Instantiator {
-                            model: (typeof settingsBackend !== "undefined" && settingsBackend && settingsBackend.get_recent_projects) ? settingsBackend.get_recent_projects() : []
-                            onObjectAdded: function(index, object) { recentProjectsMenu.insertItem(index, object); }
-                            onObjectRemoved: function(index, object) { recentProjectsMenu.removeItem(object); }
-                            delegate: MenuItem {
-                                id: instItm
-                                implicitHeight: 28
-                                implicitWidth: 200
-                                text: (modelData && modelData.name) ? modelData.name : (modelData ? modelData.toString() : "")
-                                onTriggered: root.openRecentRequested(modelData.path)
-                                contentItem: Text {
-                                    text: instItm.text
-                                    color: instItm.highlighted ? (theme ? theme.textBright : "#ffffff") : (theme ? theme.textPrimary : "#cccccc")
-                                    font.pixelSize: 12
-                                    font.family: theme ? theme.fontFamilyUi : "sans-serif"
-                                    verticalAlignment: Text.AlignVCenter
-                                    leftPadding: 10
-                                    rightPadding: 10
-                                    elide: Text.ElideMiddle
-                                }
-                                background: Rectangle {
-                                    color: instItm.highlighted ? (theme ? theme.bgSelected : "#04395e") : "transparent"
-                                }
-                            }
-                        }
-                    }
-                    MenuSeparator { contentItem: Rectangle { implicitHeight: 1; color: theme ? theme.borderSubtle : "#383838" } }
-                    Action { text: "Save\tCtrl+S"; onTriggered: root.saveRequested() }
-                    Action { text: "Save As...\tCtrl+Shift+S"; onTriggered: root.saveAsRequested() }
-                    MenuSeparator { contentItem: Rectangle { implicitHeight: 1; color: theme ? theme.borderSubtle : "#383838" } }
-                    Action { text: "Close Tab\tCtrl+W"; onTriggered: root.closeTabRequested() }
-                    Action { text: "Exit\tAlt+F4"; onTriggered: Qt.quit() }
-
-                    delegate: MenuItem {
-                        id: fileItm
-                        implicitHeight: 28
-                        implicitWidth: 230
-                        contentItem: RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 10
-                            anchors.rightMargin: 10
-                            spacing: 8
-                            Text {
-                                Layout.fillWidth: true
-                                text: fileItm.text.split("\t")[0]
-                                color: fileItm.highlighted ? (theme ? theme.textBright : "#ffffff") : (theme ? theme.textPrimary : "#cccccc")
-                                font.pixelSize: 12
-                                font.family: theme ? theme.fontFamilyUi : "sans-serif"
-                                verticalAlignment: Text.AlignVCenter
-                            }
-                            Text {
-                                text: fileItm.text.indexOf("\t") !== -1 ? fileItm.text.split("\t")[1] : ""
-                                color: fileItm.highlighted ? (theme ? theme.textBright : "#ffffff") : (theme ? theme.textMuted : "#656565")
-                                font.pixelSize: 11
-                                font.family: theme ? theme.fontFamilyUi : "sans-serif"
-                                verticalAlignment: Text.AlignVCenter
-                                visible: text.length > 0
-                            }
-                        }
-                        background: Rectangle {
-                            color: fileItm.highlighted ? (theme ? theme.bgSelected : "#04395e") : "transparent"
-                        }
-                    }
+                    onClicked: root.fileLauncherRequested()
                 }
             }
 
-            // Edit Menu
+            // Edit Popover Trigger
             Rectangle {
                 id: editBtn
                 width: editText.contentWidth + 14
                 height: 24
                 radius: theme ? theme.radiusSm : 2
-                color: editMenu.visible ? (theme ? theme.bgSurfaceActive : "#37373d") : (editMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent")
+                color: root.activePopoverMenu === "edit" ? (theme ? theme.bgSurfaceActive : "#37373d") : (editMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent")
 
                 Text {
                     id: editText
@@ -287,75 +239,20 @@ Rectangle {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: editMenu.open()
-                }
-
-                Menu {
-                    id: editMenu
-                    y: editBtn.height + 2
-                    enter: Transition {
-                        NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
-                        NumberAnimation { property: "scale"; from: 0.95; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
-                    }
-                    exit: Transition {
-                        NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 60; easing.type: Easing.InQuad }
-                        NumberAnimation { property: "scale"; from: 1.0; to: 0.96; duration: 60; easing.type: Easing.InQuad }
-                    }
-                    background: Rectangle {
-                        implicitWidth: 230
-                        color: (theme && theme.bgPopup && theme.bgPopup !== "#130F15" && theme.bgPopup !== "#000000") ? theme.bgPopup : "#221e25"
-                        border.color: "#4a4a52"
-                        border.width: 1
-                        radius: 4
-                    }
-
-                    Action { text: "Undo\tCtrl+Z"; onTriggered: root.undoRequested() }
-                    Action { text: "Redo\tCtrl+Y"; onTriggered: root.redoRequested() }
-                    MenuSeparator { contentItem: Rectangle { implicitHeight: 1; color: "#38383e" } }
-                    Action { text: "Find\tCtrl+F"; onTriggered: root.findRequested() }
-                    Action { text: "Replace\tCtrl+H"; onTriggered: root.replaceRequested() }
-                    Action { text: "Format Document\tShift+Alt+F"; onTriggered: root.formatRequested() }
-
-                    delegate: MenuItem {
-                        id: editItm
-                        implicitHeight: 28
-                        implicitWidth: 230
-                        contentItem: RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 10
-                            anchors.rightMargin: 10
-                            spacing: 8
-                            Text {
-                                Layout.fillWidth: true
-                                text: editItm.text.split("\t")[0]
-                                color: editItm.highlighted ? (theme ? theme.textBright : "#ffffff") : (theme ? theme.textPrimary : "#cccccc")
-                                font.pixelSize: 12
-                                font.family: theme ? theme.fontFamilyUi : "sans-serif"
-                                verticalAlignment: Text.AlignVCenter
-                            }
-                            Text {
-                                text: editItm.text.indexOf("\t") !== -1 ? editItm.text.split("\t")[1] : ""
-                                color: editItm.highlighted ? (theme ? theme.textBright : "#ffffff") : (theme ? theme.textMuted : "#656565")
-                                font.pixelSize: 11
-                                font.family: theme ? theme.fontFamilyUi : "sans-serif"
-                                verticalAlignment: Text.AlignVCenter
-                                visible: text.length > 0
-                            }
-                        }
-                        background: Rectangle {
-                            color: editItm.highlighted ? (theme ? theme.bgSelected : "#04395e") : "transparent"
-                        }
+                    onClicked: {
+                        var pt = editBtn.mapToItem(root, 0, 0);
+                        root.menuPopoverRequested("edit", pt.x);
                     }
                 }
             }
 
-            // View Menu
+            // View Popover Trigger
             Rectangle {
                 id: viewBtn
                 width: viewText.contentWidth + 14
                 height: 24
                 radius: theme ? theme.radiusSm : 2
-                color: viewMenu.visible ? (theme ? theme.bgSurfaceActive : "#37373d") : (viewMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent")
+                color: root.activePopoverMenu === "view" ? (theme ? theme.bgSurfaceActive : "#37373d") : (viewMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent")
 
                 Text {
                     id: viewText
@@ -371,83 +268,20 @@ Rectangle {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: viewMenu.open()
-                }
-
-                Menu {
-                    id: viewMenu
-                    y: viewBtn.height + 2
-                    enter: Transition {
-                        NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
-                        NumberAnimation { property: "scale"; from: 0.95; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
-                    }
-                    exit: Transition {
-                        NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 60; easing.type: Easing.InQuad }
-                        NumberAnimation { property: "scale"; from: 1.0; to: 0.96; duration: 60; easing.type: Easing.InQuad }
-                    }
-                    background: Rectangle {
-                        implicitWidth: 250
-                        color: (theme && theme.bgPopup && theme.bgPopup !== "#130F15" && theme.bgPopup !== "#000000") ? theme.bgPopup : "#221e25"
-                        border.color: "#4a4a52"
-                        border.width: 1
-                        radius: 4
-                    }
-
-                    Action { text: "Live Web Preview\tCtrl+Shift+V"; onTriggered: root.openWebPreviewRequested() }
-                    Action { text: "Architecture Whiteboard\tCtrl+Alt+W"; onTriggered: root.toggleWhiteboardRequested() }
-                    Action { text: "Split Editor Side-by-Side\tCtrl+\\"; onTriggered: root.toggleSplitEditorRequested() }
-                    Action { text: "Inline Color Picker\tCtrl+Shift+C"; onTriggered: root.openColorPickerRequested() }
-                    MenuSeparator { contentItem: Rectangle { implicitHeight: 1; color: "#38383e" } }
-                    Action { text: "Toggle Explorer\tCtrl+B"; onTriggered: root.toggleExplorerRequested() }
-                    Action { text: "Toggle Terminal\tCtrl+`"; onTriggered: root.toggleTerminalRequested() }
-                    Action { text: "Toggle AI Panel\t"; onTriggered: root.toggleAiRequested() }
-                    Action { text: "Toggle Music Panel\t"; onTriggered: root.toggleMusicRequested() }
-                    Action { text: "Zen Mode\tCtrl+Shift+Z"; onTriggered: root.toggleZenRequested() }
-                    MenuSeparator { contentItem: Rectangle { implicitHeight: 1; color: "#38383e" } }
-
-                    Action { text: "Extensions...\tCtrl+Shift+X"; onTriggered: root.extensionsRequested() }
-                    Action { text: "Preferences...\tCtrl+,"; onTriggered: root.settingsRequested() }
-
-                    delegate: MenuItem {
-                        id: viewItm
-                        implicitHeight: 28
-                        implicitWidth: 250
-                        contentItem: RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 10
-                            anchors.rightMargin: 10
-                            spacing: 8
-                            Text {
-                                Layout.fillWidth: true
-                                text: viewItm.text.split("\t")[0]
-                                color: viewItm.highlighted ? (theme ? theme.textBright : "#ffffff") : (theme ? theme.textPrimary : "#cccccc")
-                                font.pixelSize: 12
-                                font.family: theme ? theme.fontFamilyUi : "sans-serif"
-                                verticalAlignment: Text.AlignVCenter
-                            }
-                            Text {
-                                text: viewItm.text.indexOf("\t") !== -1 ? viewItm.text.split("\t")[1] : ""
-                                color: viewItm.highlighted ? (theme ? theme.textBright : "#ffffff") : (theme ? theme.textMuted : "#656565")
-                                font.pixelSize: 11
-                                font.family: theme ? theme.fontFamilyUi : "sans-serif"
-                                verticalAlignment: Text.AlignVCenter
-                                visible: text.length > 0
-                            }
-                        }
-                        background: Rectangle {
-                            color: viewItm.highlighted ? (theme ? theme.bgSelected : "#04395e") : "transparent"
-                        }
+                    onClicked: {
+                        var pt = viewBtn.mapToItem(root, 0, 0);
+                        root.menuPopoverRequested("view", pt.x);
                     }
                 }
             }
 
-            // Run Menu
+            // Run Popover Trigger
             Rectangle {
                 id: runBtn
                 width: runText.contentWidth + 14
                 height: 24
                 radius: theme ? theme.radiusSm : 2
-                color: runMenu.visible ? (theme ? theme.bgSurfaceActive : "#37373d") : (runMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent")
+                color: root.activePopoverMenu === "run" ? (theme ? theme.bgSurfaceActive : "#37373d") : (runMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent")
 
                 Text {
                     id: runText
@@ -463,60 +297,9 @@ Rectangle {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: runMenu.open()
-                }
-
-                Menu {
-                    id: runMenu
-                    y: runBtn.height + 2
-                    enter: Transition {
-                        NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
-                        NumberAnimation { property: "scale"; from: 0.95; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
-                    }
-                    exit: Transition {
-                        NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 60; easing.type: Easing.InQuad }
-                        NumberAnimation { property: "scale"; from: 1.0; to: 0.96; duration: 60; easing.type: Easing.InQuad }
-                    }
-                    background: Rectangle {
-                        implicitWidth: 220
-                        color: (theme && theme.bgPopup && theme.bgPopup !== "#130F15" && theme.bgPopup !== "#000000") ? theme.bgPopup : "#221e25"
-                        border.color: "#4a4a52"
-                        border.width: 1
-                        radius: 4
-                    }
-
-                    Action { text: "Run Active File\tF5"; onTriggered: root.runFileRequested() }
-                    Action { text: "Open Terminal\tCtrl+`"; onTriggered: root.toggleTerminalRequested() }
-
-                    delegate: MenuItem {
-                        id: runItm
-                        implicitHeight: 28
-                        implicitWidth: 220
-                        contentItem: RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 10
-                            anchors.rightMargin: 10
-                            spacing: 8
-                            Text {
-                                Layout.fillWidth: true
-                                text: runItm.text.split("\t")[0]
-                                color: runItm.highlighted ? (theme ? theme.textBright : "#ffffff") : (theme ? theme.textPrimary : "#cccccc")
-                                font.pixelSize: 12
-                                font.family: theme ? theme.fontFamilyUi : "sans-serif"
-                                verticalAlignment: Text.AlignVCenter
-                            }
-                            Text {
-                                text: runItm.text.indexOf("\t") !== -1 ? runItm.text.split("\t")[1] : ""
-                                color: runItm.highlighted ? (theme ? theme.textBright : "#ffffff") : (theme ? theme.textMuted : "#656565")
-                                font.pixelSize: 11
-                                font.family: theme ? theme.fontFamilyUi : "sans-serif"
-                                verticalAlignment: Text.AlignVCenter
-                                visible: text.length > 0
-                            }
-                        }
-                        background: Rectangle {
-                            color: runItm.highlighted ? (theme ? theme.bgSelected : "#04395e") : "transparent"
-                        }
+                    onClicked: {
+                        var pt = runBtn.mapToItem(root, 0, 0);
+                        root.menuPopoverRequested("run", pt.x);
                     }
                 }
             }
@@ -649,7 +432,14 @@ Rectangle {
                     id: closeAppMa
                     anchors.fill: parent
                     hoverEnabled: true
-                    onClicked: Qt.quit()
+                    onClicked: {
+                        var win = (root.Window && root.Window.window) ? root.Window.window : null;
+                        if (win) {
+                            win.close();
+                        } else {
+                            Qt.quit();
+                        }
+                    }
                 }
             }
         }

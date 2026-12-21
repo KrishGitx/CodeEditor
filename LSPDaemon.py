@@ -91,8 +91,11 @@ class LSPDaemon:
             if root_uri and self.engine:
                 clean_root = root_uri.replace("file:///", "").replace("file://", "")
                 if os.path.exists(clean_root):
-                    self.workspace_root = clean_root
-                    self.engine.index_workspace(clean_root)
+                    norm_new = os.path.normcase(os.path.abspath(clean_root))
+                    norm_cur = os.path.normcase(os.path.abspath(self.workspace_root)) if self.workspace_root else ""
+                    if norm_new != norm_cur or not self.engine.file_symbols:
+                        self.workspace_root = clean_root
+                        self.engine.index_workspace(clean_root)
 
             capabilities = {
                 "textDocumentSync": 1,  # Full sync
@@ -129,6 +132,11 @@ class LSPDaemon:
                 if self.engine and full_txt:
                     clean_p = uri.replace("file:///", "").replace("file://", "")
                     self.engine.parse_and_store_file(clean_p, full_txt)
+
+        elif method == "textDocument/didClose":
+            text_doc = params.get("textDocument", {})
+            uri = text_doc.get("uri", "")
+            self.documents.pop(uri, None)
 
         elif method == "textDocument/documentSymbol":
             text_doc = params.get("textDocument", {})

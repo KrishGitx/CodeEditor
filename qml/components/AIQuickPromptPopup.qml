@@ -48,7 +48,7 @@ Item {
     Rectangle {
         id: promptCard
         width: Math.min(parent.width - 48, 520)
-        height: 52
+        height: Math.min(Math.max(52, Math.ceil(promptInput.implicitHeight) + 28), 220)
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
         anchors.topMargin: 40
@@ -72,36 +72,74 @@ Item {
             anchors.fill: parent
             anchors.leftMargin: 14
             anchors.rightMargin: 14
+            anchors.topMargin: 10
+            anchors.bottomMargin: 10
             spacing: 10
 
             VectorIcon {
                 name: "sparkles"
                 size: 16
                 color: theme ? theme.accent : "#0078d4"
+                Layout.alignment: Qt.AlignVCenter
             }
 
-            TextField {
-                id: promptInput
+            Flickable {
+                id: inputFlickable
                 Layout.fillWidth: true
-                placeholderText: "Ask AI..."
-                placeholderTextColor: theme ? theme.textMuted : "#656565"
-                color: theme ? theme.textBright : "#ffffff"
-                font.pixelSize: 13
-                font.family: theme ? theme.fontFamilyUi : "sans-serif"
-                background: null
-                selectByMouse: true
-                selectionColor: theme ? theme.bgSelected : "#04395e"
-                selectedTextColor: theme ? theme.textBright : "#ffffff"
+                Layout.fillHeight: true
+                clip: true
+                contentWidth: width
+                contentHeight: promptInput.implicitHeight
+                flickableDirection: Flickable.VerticalFlick
+                boundsBehavior: Flickable.StopAtBounds
 
-                Keys.onReturnPressed: root.submit()
-                Keys.onEnterPressed: root.submit()
-                Keys.onEscapePressed: root.close()
+                ScrollBar.vertical: ScrollBar {
+                    policy: ScrollBar.AsNeeded
+                    width: 4
+                }
+
+                TextArea {
+                    id: promptInput
+                    width: inputFlickable.width
+                    y: Math.max(0, (inputFlickable.height - height) / 2)
+                    placeholderText: "Ask AI..."
+                    placeholderTextColor: theme ? theme.textMuted : "#656565"
+                    color: theme ? theme.textBright : "#ffffff"
+                    font.pixelSize: 13
+                    font.family: theme ? theme.fontFamilyUi : "sans-serif"
+                    background: null
+                    padding: 0
+                    wrapMode: TextEdit.Wrap
+                    selectByMouse: true
+                    selectionColor: theme ? theme.bgSelected : "#04395e"
+                    selectedTextColor: theme ? theme.textBright : "#ffffff"
+
+                    onCursorRectangleChanged: {
+                        var r = cursorRectangle;
+                        if (r.y < inputFlickable.contentY) {
+                            inputFlickable.contentY = r.y;
+                        } else if (r.y + r.height > inputFlickable.contentY + inputFlickable.height) {
+                            inputFlickable.contentY = r.y + r.height - inputFlickable.height;
+                        }
+                    }
+
+                    Keys.onPressed: function(event) {
+                        if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier)) {
+                            root.submit();
+                            event.accepted = true;
+                        } else if (event.key === Qt.Key_Escape) {
+                            root.close();
+                            event.accepted = true;
+                        }
+                    }
+                }
             }
 
             Rectangle {
                 width: 26
                 height: 22
                 radius: 3
+                Layout.alignment: Qt.AlignVCenter
                 color: theme ? theme.bgSurface : "#1e1e1e"
                 border.color: theme ? theme.borderSubtle : "#333333"
                 border.width: 1

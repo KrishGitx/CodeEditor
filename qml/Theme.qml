@@ -161,19 +161,6 @@ QtObject {
 
     function saveSettings() {
         if (typeof settingsBackend !== "undefined" && settingsBackend) {
-            settingsBackend.set_value("theme", root.currentTheme);
-            settingsBackend.set_value("editor_font_size", "" + root.editorFontSize);
-            settingsBackend.set_value("enable_mouse_wheel_zoom", "" + root.enableMouseWheelZoom);
-            settingsBackend.set_value("enable_word_wrap", "" + root.enableWordWrap);
-            settingsBackend.set_value("enable_minimap", "" + root.enableMinimap);
-            settingsBackend.set_value("enable_line_numbers", "" + root.enableLineNumbers);
-            settingsBackend.set_value("enable_breadcrumbs", "" + root.enableBreadcrumbs);
-            settingsBackend.set_value("auto_close_brackets_quotes", "" + root.autoCloseBracketsQuotes);
-            settingsBackend.set_value("enable_ai", "" + root.enableAI);
-            settingsBackend.set_value("html_run_target", root.htmlRunTarget);
-            settingsBackend.set_value("tab_size", "" + root.tabSize);
-            settingsBackend.set_value("ui_density", root.uiDensity);
-            settingsBackend.set_value("context_menu_style", root.contextMenuStyle);
             var sc = {
                 shortcutNewFile: root.shortcutNewFile,
                 shortcutOpenFile: root.shortcutOpenFile,
@@ -203,7 +190,30 @@ QtObject {
                 shortcutMultiCursor: root.shortcutMultiCursor,
                 shortcutAddCursor: root.shortcutAddCursor
             };
-            settingsBackend.set_value("shortcuts", JSON.stringify(sc));
+            var payload = {
+                "theme": root.currentTheme,
+                "editor_font_size": root.editorFontSize,
+                "enable_mouse_wheel_zoom": root.enableMouseWheelZoom,
+                "enable_word_wrap": root.enableWordWrap,
+                "enable_minimap": root.enableMinimap,
+                "enable_line_numbers": root.enableLineNumbers,
+                "enable_breadcrumbs": root.enableBreadcrumbs,
+                "auto_close_brackets_quotes": root.autoCloseBracketsQuotes,
+                "enable_ai": root.enableAI,
+                "html_run_target": root.htmlRunTarget,
+                "tab_size": root.tabSize,
+                "ui_density": root.uiDensity,
+                "context_menu_style": root.contextMenuStyle,
+                "shortcuts": sc
+            };
+            if (settingsBackend.set_values) {
+                settingsBackend.set_values(payload);
+            } else {
+                for (var k in payload) {
+                    var v = payload[k];
+                    settingsBackend.set_value(k, (typeof v === "object") ? JSON.stringify(v) : ("" + v));
+                }
+            }
         }
     }
 

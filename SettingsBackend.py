@@ -1,12 +1,32 @@
 """
-SettingsBackend.py - Persistent User Preferences Manager for Pod Studio
+SettingsBackend.py - Persistent User Preferences Manager for DGX Studio
 Automatically saves and restores settings (theme, volume, editor config, shortcuts, layout) to JSON.
 """
 
 import os
 import json
+import copy
+import tempfile
+import threading
 from pathlib import Path
-from PySide6.QtCore import QObject, Signal, Slot
+from PySide6.QtCore import QObject, Signal, Slot, QTimer, QCoreApplication, QThread
+from HighlighterEngine import DEFAULT_THEME as _DEFAULT_THEME
+
+APP_NAME       = "DGX Studio"
+APP_CONFIG_DIR = ".pod_studio"   # kept as-is to avoid breaking existing installs
+
+_DEFAULT_EXPLORER_WIDTH    = 260
+_DEFAULT_RIGHT_PANEL_WIDTH = 340
+
+_DEFAULT_RADIAL_ITEMS = [
+    { "slot": 1, "id": "format", "label": "Formatter", "icon": "sparkles", "shortcut": "Shift+Alt+F", "custom": False, "action": "" },
+    { "slot": 2, "id": "run",    "label": "Run",       "icon": "play",     "shortcut": "F5",           "custom": False, "action": "" },
+    { "slot": 3, "id": "copy",   "label": "Copy",      "icon": "copy",     "shortcut": "Ctrl+C",       "custom": False, "action": "" },
+    { "slot": 4, "id": "cut",    "label": "Cut",       "icon": "close",    "shortcut": "Ctrl+X",       "custom": False, "action": "" },
+    { "slot": 5, "id": "paste",  "label": "Paste",     "icon": "file",     "shortcut": "Ctrl+V",       "custom": False, "action": "" },
+    { "slot": 6, "id": "undo",   "label": "Undo",      "icon": "undo",     "shortcut": "Ctrl+Z",       "custom": False, "action": "" },
+    { "slot": 7, "id": "find",   "label": "Find",      "icon": "search",   "shortcut": "Ctrl+F",       "custom": False, "action": "" }
+]
 
 
 class SettingsBackend(QObject):
@@ -23,6 +43,15 @@ class SettingsBackend(QObject):
         self.config_dir = Path.home() / ".pod_studio"
         self.config_file = self.config_dir / "settings.json"
         self.icon_theme_file = self.config_dir / "icon_theme.json"
+        self._session_io_lock = threading.Lock()
+        self._settings_io_lock = threading.Lock()
+        self._settings_state_lock = threading.Lock()
+        self._save_dirty = False
+        self._save_thread = None
+        self._save_timer = QTimer(self)
+        self._save_timer.setSingleShot(True)
+        self._save_timer.setInterval(150)
+        self._save_timer.timeout.connect(self._start_async_save)
 
         if not self.config_file.exists() and (legacy_dir / "settings.json").exists():
             try:
@@ -42,7 +71,7 @@ class SettingsBackend(QObject):
 
     def _load_default_settings(self):
         return {
-            "theme": "obsidian",
+            "theme": _DEFAULT_THEME,
             "music_volume": 75,
             "music_loop": False,
             "music_shuffle": False,
@@ -55,8 +84,8 @@ class SettingsBackend(QObject):
             "tab_size": 4,
             "ui_density": "compact",
             "context_menu_style": "radial",
-            "explorer_width": 260,
-            "right_panel_width": 340,
+            "explorer_width": _DEFAULT_EXPLORER_WIDTH,
+            "right_panel_width": _DEFAULT_RIGHT_PANEL_WIDTH,
             "explorer_visible": True,
             "terminal_visible": False,
             "ai_visible": False,
@@ -93,13 +122,117 @@ class SettingsBackend(QObject):
             except Exception as e:
                 print(f"[SettingsBackend] Error reading {self.config_file}: {e}")
 
-    def _save_to_disk(self):
+    def _write_snapshot_atomic(self, snapshot):
+        tmp_path = None
         try:
             self.config_dir.mkdir(parents=True, exist_ok=True)
-            with open(self.config_file, "w", encoding="utf-8") as f:
-                json.dump(self.settings, f, indent=2)
+            with self._settings_io_lock:
+                fd, tmp_path = tempfile.mkstemp(
+                    prefix=".settings_", suffix=".tmp", dir=str(self.config_dir)
+                )
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump(snapshot, f, indent=2)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(tmp_path, self.config_file)
+                tmp_path = None
         except Exception as e:
             print(f"[SettingsBackend] Error writing {self.config_file}: {e}")
+        finally:
+            if tmp_path and os.path.exists(tmp_path):
+                try:
+                    os.unlink(tmp_path)
+                except Exception:
+                    pass
+
+    def _start_async_save(self):
+        with self._settings_state_lock:
+            if not self._save_dirty:
+                return
+            self._save_dirty = False
+            snapshot = copy.deepcopy(self.settings)
+
+        def _worker():
+            self._write_snapshot_atomic(snapshot)
+            # If more edits arrived while writing, ensure they are flushed
+            with self._settings_state_lock:
+                still_dirty = self._save_dirty
+                if still_dirty:
+                    self._save_dirty = False
+                    next_snap = copy.deepcopy(self.settings)
+                else:
+                    next_snap = None
+            if next_snap is not None:
+                self._write_snapshot_atomic(next_snap)
+
+        t = threading.Thread(target=_worker, daemon=True)
+        self._save_thread = t
+        t.start()
+
+    def _save_to_disk(self):
+        with self._settings_state_lock:
+            self._save_dirty = True
+        app = QCoreApplication.instance()
+        if app is not None and QThread.currentThread() == self.thread():
+            self._save_timer.start()
+        elif app is not None:
+            # Called from non-GUI thread; write snapshot atomically right away
+            with self._settings_state_lock:
+                self._save_dirty = False
+                snapshot = copy.deepcopy(self.settings)
+            self._write_snapshot_atomic(snapshot)
+        else:
+            with self._settings_state_lock:
+                self._save_dirty = False
+                snapshot = copy.deepcopy(self.settings)
+            self._write_snapshot_atomic(snapshot)
+
+    def flush_settings(self):
+        """Synchronously flushes any pending debounced settings to disk (used on shutdown)."""
+        try:
+            if self._save_timer.isActive():
+                self._save_timer.stop()
+        except Exception:
+            pass
+        t = self._save_thread
+        if t is not None and t.is_alive():
+            t.join(timeout=2.0)
+        with self._settings_state_lock:
+            if not self._save_dirty:
+                return
+            self._save_dirty = False
+            snapshot = copy.deepcopy(self.settings)
+        self._write_snapshot_atomic(snapshot)
+
+    @staticmethod
+    def _parse_setting_value(value):
+        if not isinstance(value, str):
+            return value
+        try:
+            return json.loads(value)
+        except Exception:
+            low = value.lower()
+            if low == "true":
+                return True
+            if low == "false":
+                return False
+            try:
+                return int(value)
+            except ValueError:
+                try:
+                    return float(value)
+                except ValueError:
+                    return value
+
+    def _apply_setting(self, key, raw_value):
+        parsed = self._parse_setting_value(raw_value)
+        with self._settings_state_lock:
+            has_key = key in self.settings
+            old_val = self.settings.get(key)
+            changed = (not has_key) or (type(old_val) is not type(parsed)) or (old_val != parsed)
+            if changed:
+                self.settings[key] = parsed
+        return changed, parsed
 
     @Slot(str, str, result=str)
     def get_value(self, key, default=""):
@@ -110,27 +243,24 @@ class SettingsBackend(QObject):
 
     @Slot(str, str)
     def set_value(self, key, value):
-        # Parse value if it is JSON structure or primitive
-        try:
-            parsed = json.loads(value)
-            self.settings[key] = parsed
-        except Exception:
-            # Handle boolean strings and ints
-            if value.lower() == "true":
-                self.settings[key] = True
-            elif value.lower() == "false":
-                self.settings[key] = False
-            else:
-                try:
-                    self.settings[key] = int(value)
-                except ValueError:
-                    try:
-                        self.settings[key] = float(value)
-                    except ValueError:
-                        self.settings[key] = value
+        changed, parsed = self._apply_setting(key, value)
+        if changed:
+            self._save_to_disk()
+            self.settingChanged.emit(key, str(parsed))
 
-        self._save_to_disk()
-        self.settingChanged.emit(key, str(self.settings[key]))
+    @Slot("QVariantMap")
+    def set_values(self, values):
+        if not isinstance(values, dict) or not values:
+            return
+        changed_items = []
+        for key, raw_val in values.items():
+            changed, parsed = self._apply_setting(str(key), raw_val)
+            if changed:
+                changed_items.append((str(key), parsed))
+        if changed_items:
+            self._save_to_disk()
+            for key, parsed in changed_items:
+                self.settingChanged.emit(key, str(parsed))
 
     @Slot(result=str)
     def get_all_settings_json(self):
@@ -175,23 +305,60 @@ class SettingsBackend(QObject):
         recent = self.settings.get("recent_projects", [])
         if not isinstance(recent, list):
             return []
+        import time as _t
+        key = tuple((p.get("path", "") if isinstance(p, dict) else "") for p in recent)
+        now = _t.monotonic()
+        cache = getattr(self, "_recent_projects_cache", None)
+        if cache and cache[0] == key and (now - cache[1]) < 15.0:
+            return list(cache[2])
         # Filter existing directories
         valid = []
         for p in recent:
             if isinstance(p, dict) and "path" in p and os.path.exists(p["path"]):
                 valid.append(p)
+        self._recent_projects_cache = (key, now, list(valid))
         return valid
+
+    def _atomic_write_text(self, target_path, content: str):
+        import tempfile
+        target = str(target_path)
+        parent = os.path.dirname(target)
+        os.makedirs(parent, exist_ok=True)
+        tmp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                "w", encoding="utf-8", dir=parent, prefix=".tmp_", suffix=".json", delete=False
+            ) as tmp:
+                tmp_path = tmp.name
+                tmp.write(content)
+                tmp.flush()
+                os.fsync(tmp.fileno())
+            os.replace(tmp_path, target)
+        finally:
+            if tmp_path and os.path.exists(tmp_path):
+                try:
+                    os.unlink(tmp_path)
+                except Exception:
+                    pass
+
+    def _workspace_session_path(self, norm_key: str):
+        import hashlib
+        digest = hashlib.sha1(norm_key.encode("utf-8")).hexdigest()[:16]
+        return self.config_dir / "workspace_sessions" / f"{digest}.json"
 
     @Slot(str)
     def save_session_state(self, session_json):
-        try:
-            data = json.loads(session_json)
-            session_file = self.config_dir / "session_state.json"
-            self.config_dir.mkdir(parents=True, exist_ok=True)
-            with open(session_file, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2)
-        except Exception as e:
-            print(f"[SettingsBackend] Error saving session state: {e}")
+        def _write():
+            try:
+                data = json.loads(session_json)
+                session_file = self.config_dir / "session_state.json"
+                payload = json.dumps(data, indent=2)
+                with self._session_io_lock:
+                    self._atomic_write_text(session_file, payload)
+            except Exception as e:
+                print(f"[SettingsBackend] Error saving session state: {e}")
+
+        threading.Thread(target=_write, daemon=True).start()
 
     @Slot(result=str)
     def get_session_state(self):
@@ -208,22 +375,19 @@ class SettingsBackend(QObject):
     def save_project_session(self, project_path: str, session_json: str):
         if not project_path or not session_json:
             return
-        try:
-            norm_key = os.path.normpath(project_path).lower()
-            data = json.loads(session_json)
-            sessions_file = self.config_dir / "workspace_sessions.json"
-            all_sessions = {}
-            if sessions_file.exists():
-                try:
-                    with open(sessions_file, "r", encoding="utf-8") as f:
-                        all_sessions = json.load(f)
-                except Exception:
-                    all_sessions = {}
-            all_sessions[norm_key] = data
-            with open(sessions_file, "w", encoding="utf-8") as f:
-                json.dump(all_sessions, f, indent=2)
-        except Exception as e:
-            print(f"[SettingsBackend] Error saving project session: {e}")
+
+        def _write():
+            try:
+                norm_key = os.path.normpath(project_path).lower()
+                data = json.loads(session_json)
+                ws_file = self._workspace_session_path(norm_key)
+                payload = json.dumps({"workspace": norm_key, "session": data}, indent=2)
+                with self._session_io_lock:
+                    self._atomic_write_text(ws_file, payload)
+            except Exception as e:
+                print(f"[SettingsBackend] Error saving project session: {e}")
+
+        threading.Thread(target=_write, daemon=True).start()
 
     @Slot(str, result=str)
     def get_project_session(self, project_path: str) -> str:
@@ -231,12 +395,21 @@ class SettingsBackend(QObject):
             return "{}"
         try:
             norm_key = os.path.normpath(project_path).lower()
-            sessions_file = self.config_dir / "workspace_sessions.json"
-            if sessions_file.exists():
-                with open(sessions_file, "r", encoding="utf-8") as f:
-                    all_sessions = json.load(f)
-                if norm_key in all_sessions:
-                    return json.dumps(all_sessions[norm_key])
+            ws_file = self._workspace_session_path(norm_key)
+            with self._session_io_lock:
+                if ws_file.exists():
+                    with open(ws_file, "r", encoding="utf-8") as f:
+                        rec = json.load(f)
+                    if isinstance(rec, dict) and "session" in rec:
+                        return json.dumps(rec["session"])
+                    return json.dumps(rec)
+                # Backward-compatible read fallback from legacy monolithic file
+                sessions_file = self.config_dir / "workspace_sessions.json"
+                if sessions_file.exists():
+                    with open(sessions_file, "r", encoding="utf-8") as f:
+                        all_sessions = json.load(f)
+                    if isinstance(all_sessions, dict) and norm_key in all_sessions:
+                        return json.dumps(all_sessions[norm_key])
         except Exception as e:
             print(f"[SettingsBackend] Error reading project session: {e}")
         return "{}"
@@ -252,15 +425,7 @@ class SettingsBackend(QObject):
 
     @Slot(result=list)
     def get_radial_menu_config(self):
-        default_items = [
-            { "slot": 1, "id": "format", "label": "Formatter", "icon": "sparkles", "shortcut": "Shift+Alt+F", "custom": False, "action": "" },
-            { "slot": 2, "id": "run", "label": "Run", "icon": "play", "shortcut": "F5", "custom": False, "action": "" },
-            { "slot": 3, "id": "copy", "label": "Copy", "icon": "copy", "shortcut": "Ctrl+C", "custom": False, "action": "" },
-            { "slot": 4, "id": "cut", "label": "Cut", "icon": "close", "shortcut": "Ctrl+X", "custom": False, "action": "" },
-            { "slot": 5, "id": "paste", "label": "Paste", "icon": "file", "shortcut": "Ctrl+V", "custom": False, "action": "" },
-            { "slot": 6, "id": "undo", "label": "Undo", "icon": "undo", "shortcut": "Ctrl+Z", "custom": False, "action": "" },
-            { "slot": 7, "id": "find", "label": "Find", "icon": "search", "shortcut": "Ctrl+F", "custom": False, "action": "" }
-        ]
+        default_items = _DEFAULT_RADIAL_ITEMS
         saved = self.settings.get("radial_menu_items")
         if isinstance(saved, list) and len(saved) > 0:
             return saved
@@ -279,15 +444,7 @@ class SettingsBackend(QObject):
 
     @Slot(result=list)
     def reset_radial_menu_config(self):
-        default_items = [
-            { "slot": 1, "id": "format", "label": "Formatter", "icon": "sparkles", "shortcut": "Shift+Alt+F", "custom": False, "action": "" },
-            { "slot": 2, "id": "run", "label": "Run", "icon": "play", "shortcut": "F5", "custom": False, "action": "" },
-            { "slot": 3, "id": "copy", "label": "Copy", "icon": "copy", "shortcut": "Ctrl+C", "custom": False, "action": "" },
-            { "slot": 4, "id": "cut", "label": "Cut", "icon": "close", "shortcut": "Ctrl+X", "custom": False, "action": "" },
-            { "slot": 5, "id": "paste", "label": "Paste", "icon": "file", "shortcut": "Ctrl+V", "custom": False, "action": "" },
-            { "slot": 6, "id": "undo", "label": "Undo", "icon": "undo", "shortcut": "Ctrl+Z", "custom": False, "action": "" },
-            { "slot": 7, "id": "find", "label": "Find", "icon": "search", "shortcut": "Ctrl+F", "custom": False, "action": "" }
-        ]
+        default_items = _DEFAULT_RADIAL_ITEMS
         self.settings["radial_menu_items"] = default_items
         self._save_to_disk()
         self.settingChanged.emit("radial_menu_items", json.dumps(default_items))
@@ -402,11 +559,47 @@ class SettingsBackend(QObject):
                         if tid in seen_ids:
                             continue
                         seen_ids.add(tid)
+
+                        # Dynamically classify category from JSON metadata or palette characteristics
+                        explicit_cat = str(data.get("category", "")).lower().strip()
+                        if explicit_cat in ("plain", "gradients", "theme"):
+                            category = explicit_cat
+                        elif data.get("gradientColors") or "glass" in tid or "gradient" in tid or "aurora" in tid:
+                            category = "gradients"
+                        elif tid in (_DEFAULT_THEME, "midnight", "light", "paper"):
+                            category = "plain"
+                        else:
+                            category = "theme"
+
+                        # Extract dynamic palette matching the actual theme's own surface & accent colors
+                        base_col = str(data.get("color", data.get("bgEditor", data.get("bgRoot", "#181818"))))
+                        # Strip alpha if 8-digit hex (#AARRGGBB -> #RRGGBB) so liquid is rich and visible
+                        if len(base_col) == 9 and base_col.startswith("#"):
+                            base_col = "#" + base_col[3:]
+                        surf_col = str(data.get("bgSurface", data.get("bgPanel", base_col)))
+                        if len(surf_col) == 9 and surf_col.startswith("#"):
+                            surf_col = "#" + surf_col[3:]
+                        accent_col = str(data.get("accent", "#38bdf8"))
+                        kw_col = str(data.get("synKeyword", data.get("terminalPrompt", accent_col)))
+
+                        if data.get("gradientColors"):
+                            palette = [str(c) for c in data.get("gradientColors") if c][:4]
+                        elif category == "plain":
+                            palette = [base_col, surf_col, accent_col]
+                        else:
+                            palette = [base_col, accent_col, kw_col]
+                        if not palette:
+                            palette = [base_col]
+
                         themes.append({
                             "id": tid,
                             "name": str(data.get("name", file_path.stem.capitalize())),
                             "color": str(data.get("color", data.get("bgRoot", "#181818"))),
-                            "type": str(data.get("type", "dark"))
+                            "bgEditor": str(data.get("bgEditor", data.get("bgRoot", "#181818"))),
+                            "accent": str(data.get("accent", "#38bdf8")),
+                            "type": str(data.get("type", "dark")),
+                            "category": category,
+                            "palette": palette,
                         })
                     except Exception as err:
                         print(f"[SettingsBackend] Error reading theme file {file_path}: {err}")
@@ -417,7 +610,7 @@ class SettingsBackend(QObject):
     @Slot(str, result=str)
     def get_theme_data(self, name: str):
         if not name:
-            name = "obsidian"
+            name = _DEFAULT_THEME
         target_name = name.lower().strip()
         for tdir in self._get_theme_dirs():
             direct_file = tdir / f"{target_name}.json"

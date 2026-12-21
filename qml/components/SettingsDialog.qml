@@ -2167,7 +2167,7 @@ Rectangle {
                     }
 
                     // =========================================================
-                    // 6. SEARCH RESULTS TAB
+                    // 6. SEARCH RESULTS TAB (Lazy-instantiated only when searching)
                     // =========================================================
                     ScrollView {
                         id: searchScroll
@@ -2175,9 +2175,19 @@ Rectangle {
                         ScrollBar.vertical.policy: ScrollBar.AsNeeded
                         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
-                        Column {
+                        Loader {
                             width: Math.max(380, searchScroll.availableWidth)
-                            spacing: 12
+                            active: root.searchQuery.trim().length > 0
+                            visible: active
+                            sourceComponent: searchResultsContentComponent
+                        }
+
+                        Component {
+                            id: searchResultsContentComponent
+
+                            Column {
+                                width: Math.max(380, searchScroll.availableWidth)
+                                spacing: 12
 
                             RowLayout {
                                 width: parent.width
@@ -2584,6 +2594,7 @@ Rectangle {
 
                             Item { width: 1; height: 16 }
                         }
+                        }
                     }
                 }
             }
@@ -2780,6 +2791,18 @@ Rectangle {
                     }
                 }
 
+                Keys.onShortcutOverride: function(event) {
+                    if (scRow.isRecording) {
+                        event.accepted = true;
+                    }
+                }
+
+                Keys.onReleased: function(event) {
+                    if (scRow.isRecording && (event.key === Qt.Key_Alt || event.key === Qt.Key_AltGr || (event.modifiers & Qt.AltModifier))) {
+                        event.accepted = true;
+                    }
+                }
+
                 Keys.onPressed: function(event) {
                     if (!scRow.isRecording) return;
 
@@ -2792,7 +2815,7 @@ Rectangle {
 
                     // Ignore standalone modifier presses (wait for key combo)
                     if (event.key === Qt.Key_Control || event.key === Qt.Key_Shift ||
-                        event.key === Qt.Key_Alt || event.key === Qt.Key_Meta) {
+                        event.key === Qt.Key_Alt || event.key === Qt.Key_AltGr || event.key === Qt.Key_Meta) {
                         event.accepted = true;
                         return;
                     }
@@ -2836,6 +2859,14 @@ Rectangle {
                         keyStr = "Del";
                     } else if (event.key === Qt.Key_Backspace) {
                         keyStr = "Backspace";
+                    } else if (event.key === Qt.Key_Up) {
+                        keyStr = "Up";
+                    } else if (event.key === Qt.Key_Down) {
+                        keyStr = "Down";
+                    } else if (event.key === Qt.Key_Left) {
+                        keyStr = "Left";
+                    } else if (event.key === Qt.Key_Right) {
+                        keyStr = "Right";
                     } else if (event.text && event.text.length > 0) {
                         keyStr = event.text.toUpperCase();
                     }

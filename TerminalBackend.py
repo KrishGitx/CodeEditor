@@ -29,12 +29,75 @@ if sys.platform == "win32":
             ('szExeFile', ctypes.c_char * 260)
         ]
 
+    class _JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ('PerProcessUserTimeLimit', ctypes.c_int64),
+            ('PerJobUserTimeLimit', ctypes.c_int64),
+            ('LimitFlags', ctypes.wintypes.DWORD),
+            ('MinimumWorkingSetSize', ctypes.c_size_t),
+            ('MaximumWorkingSetSize', ctypes.c_size_t),
+            ('ActiveProcessLimit', ctypes.wintypes.DWORD),
+            ('Affinity', ctypes.c_size_t),
+            ('PriorityClass', ctypes.wintypes.DWORD),
+            ('SchedulingClass', ctypes.wintypes.DWORD),
+        ]
+
+    class _IO_COUNTERS(ctypes.Structure):
+        _fields_ = [
+            ('ReadOperationCount', ctypes.c_uint64),
+            ('WriteOperationCount', ctypes.c_uint64),
+            ('OtherOperationCount', ctypes.c_uint64),
+            ('ReadTransferCount', ctypes.c_uint64),
+            ('WriteTransferCount', ctypes.c_uint64),
+            ('OtherTransferCount', ctypes.c_uint64),
+        ]
+
+    class _JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ('BasicLimitInformation', _JOBOBJECT_BASIC_LIMIT_INFORMATION),
+            ('IoInfo', _IO_COUNTERS),
+            ('ProcessMemoryLimit', ctypes.c_size_t),
+            ('JobMemoryLimit', ctypes.c_size_t),
+            ('PeakProcessMemoryUsed', ctypes.c_size_t),
+            ('PeakJobMemoryUsed', ctypes.c_size_t),
+        ]
+
+    _JOB_OBJECT_EXTENDED_LIMIT_INFO_CLASS = 9
+    _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+
+    def _bind_process_to_kill_job(proc):
+        try:
+            k32 = ctypes.windll.kernel32
+            k32.CreateJobObjectW.restype = ctypes.wintypes.HANDLE
+            job = k32.CreateJobObjectW(None, None)
+            if not job:
+                return None
+            info = _JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+            info.BasicLimitInformation.LimitFlags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            ok = k32.SetInformationJobObject(
+                job,
+                _JOB_OBJECT_EXTENDED_LIMIT_INFO_CLASS,
+                ctypes.byref(info),
+                ctypes.sizeof(info),
+            )
+            if not ok:
+                k32.CloseHandle(job)
+                return None
+            proc_handle = int(getattr(proc, "_handle", 0) or 0)
+            if not proc_handle or not k32.AssignProcessToJobObject(job, ctypes.wintypes.HANDLE(proc_handle)):
+                k32.CloseHandle(job)
+                return None
+            return job
+        except Exception:
+            return None
+
 
 class SingleTerminalSession:
     def __init__(self, session_id, initial_cwd, output_callback, finished_callback, cwd_callback, running_callback):
         self.session_id = session_id
         self.cwd = os.path.abspath(initial_cwd or os.getcwd())
         self.process = None
+        self._job_handle = None
         self.is_running = False
         self.is_command_running = False
         self.output_callback = output_callback
@@ -78,6 +141,8 @@ class SingleTerminalSession:
                 bufsize=0,
                 creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
             )
+            if sys.platform == "win32":
+                self._job_handle = _bind_process_to_kill_job(self.process)
             self.is_running = True
 
             self.reader_thread = threading.Thread(target=self._read_output, daemon=True)
@@ -86,45 +151,23 @@ class SingleTerminalSession:
             self.output_callback(self.session_id, f"Error starting terminal: {str(e)}\n")
 
     def _read_output(self):
+        import codecs
         buf = ""
-        handle = None
-        avail = None
-        fd = None
-        if sys.platform == "win32":
-            try:
-                import msvcrt
-                fd = self.process.stdout.fileno()
-                handle = msvcrt.get_osfhandle(fd)
-                avail = ctypes.c_ulong()
-            except Exception:
-                handle = None
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        try:
+            fd = self.process.stdout.fileno()
+        except Exception:
+            fd = None
 
-        while self.is_running and self.process and self.process.stdout:
+        while self.is_running and self.process and self.process.stdout and fd is not None:
             try:
-                chunk = ""
-                if handle is not None and fd is not None:
-                    ctypes.windll.kernel32.PeekNamedPipe(handle, None, 0, None, ctypes.byref(avail), None)
-                    if avail.value > 0:
-                        raw = os.read(fd, min(avail.value, 8192))
-                        chunk = raw.decode("utf-8", errors="replace")
-                    else:
-                        time.sleep(0.01)
-                        if self.process.poll() is not None:
-                            ctypes.windll.kernel32.PeekNamedPipe(handle, None, 0, None, ctypes.byref(avail), None)
-                            if avail.value > 0:
-                                raw = os.read(fd, min(avail.value, 8192))
-                                chunk = raw.decode("utf-8", errors="replace")
-                            else:
-                                break
-                else:
-                    raw = os.read(self.process.stdout.fileno(), 1024)
-                    if not raw:
-                        if self.process.poll() is not None:
-                            break
-                        time.sleep(0.01)
-                        continue
-                    chunk = raw.decode("utf-8", errors="replace")
-
+                raw = os.read(fd, 8192)
+                if not raw:
+                    tail = decoder.decode(b"", final=True)
+                    if tail:
+                        self.output_callback(self.session_id, tail.replace("\r\n", "\n").replace("\r", ""))
+                    break
+                chunk = decoder.decode(raw, final=False)
                 if not chunk:
                     continue
 
@@ -205,23 +248,62 @@ class SingleTerminalSession:
         self.is_command_running = False
         self.running_callback(self.session_id, False)
 
-    def restart(self):
-        if self.process:
+    def _terminate_process_tree(self):
+        proc = self.process
+        job = self._job_handle
+        self._job_handle = None
+        if proc and sys.platform == "win32":
+            # Collect descendant PIDs BFS so child build servers/processes die too
             try:
-                self.process.kill()
+                to_visit = [proc.pid]
+                descendants = []
+                seen = {proc.pid}
+                while to_visit:
+                    pid = to_visit.pop(0)
+                    for cpid, _ in self._get_child_pids(pid):
+                        if cpid not in seen:
+                            seen.add(cpid)
+                            descendants.append(cpid)
+                            to_visit.append(cpid)
+                for cpid in reversed(descendants):
+                    handle = ctypes.windll.kernel32.OpenProcess(1, False, cpid)
+                    if handle:
+                        ctypes.windll.kernel32.TerminateProcess(handle, 1)
+                        ctypes.windll.kernel32.CloseHandle(handle)
             except Exception:
                 pass
+        if proc:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+            try:
+                proc.wait(timeout=0.5)
+            except Exception:
+                pass
+            for stream in (proc.stdin, proc.stdout, proc.stderr):
+                if stream:
+                    try:
+                        stream.close()
+                    except Exception:
+                        pass
+        self.process = None
+        if job and sys.platform == "win32":
+            try:
+                ctypes.windll.kernel32.CloseHandle(job)
+            except Exception:
+                pass
+
+    def restart(self):
+        self.is_running = False
+        self._terminate_process_tree()
         self.is_command_running = False
         self.running_callback(self.session_id, False)
         self._start_shell()
 
     def close(self):
         self.is_running = False
-        if self.process:
-            try:
-                self.process.kill()
-            except Exception:
-                pass
+        self._terminate_process_tree()
 
 
 class TerminalBackend(QObject):
@@ -243,8 +325,14 @@ class TerminalBackend(QObject):
         self.sessions = {}
         self.next_session_id = 0
 
-        # Initialize primary session 0
-        self.create_session(self.default_cwd)
+    @Slot()
+    def ensure_default_session(self):
+        self._ensure_primary_session()
+
+    def _ensure_primary_session(self):
+        if 0 not in self.sessions:
+            self.create_session(self.default_cwd)
+        return self.sessions.get(0)
 
     def _on_output(self, session_id, text):
         if session_id == 0:
@@ -293,6 +381,15 @@ class TerminalBackend(QObject):
             self.sessions[session_id].close()
             if session_id != 0:
                 del self.sessions[session_id]
+
+    @Slot()
+    def close_all(self):
+        for sid in list(self.sessions.keys()):
+            try:
+                self.sessions[sid].close()
+            except Exception:
+                pass
+        self.sessions.clear()
 
     @Slot(int, str)
     def send_session_command(self, session_id, command):
@@ -406,8 +503,9 @@ class TerminalBackend(QObject):
 
     @Slot(str)
     def send_command(self, command):
-        if 0 in self.sessions:
-            self.sessions[0].send_command(command)
+        session = self._ensure_primary_session()
+        if session:
+            session.send_command(command)
 
     @Slot(result=bool)
     def is_running_cmd(self):
@@ -449,6 +547,8 @@ class TerminalBackend(QObject):
     def set_cwd(self, path):
         if os.path.exists(path):
             abs_p = os.path.abspath(path)
-            self.cwd = abs_p
+            self.default_cwd = abs_p
+            if 0 in self.sessions:
+                self.cwd = abs_p
+                self.send_command(f'cd "{path}"')
             self.cwdChanged.emit(abs_p)
-            self.send_command(f'cd "{path}"')
