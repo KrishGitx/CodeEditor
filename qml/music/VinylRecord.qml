@@ -136,11 +136,10 @@ Item {
         id: rotationAnim
         target: root
         property: "currentAngle"
-        from: 0
-        to: 360
+        from: root.currentAngle
+        to: root.currentAngle + 360
         duration: 3600
         loops: Animation.Infinite
-        running: root.visible && Qt.application.state === Qt.ApplicationActive && (theme ? (theme.enableVinylAnimation && theme.enableAnimations) : true)
-        paused: !root.isPlaying
+        running: root.isPlaying && root.visible && Qt.application.state === Qt.ApplicationActive && (typeof theme === "undefined" || !theme || (theme.enableVinylAnimation && theme.enableAnimations))
     }
 }

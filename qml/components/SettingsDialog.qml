@@ -52,7 +52,9 @@ Rectangle {
 
     property var radialConfigItems: []
     property var customActions: []
+    property var extensionRadialActions: []
     property int selectedRadialSlot: 0
+    property string editingCustomActionId: ""
 
     readonly property var standardAvailableActions: [
         { id: "format", label: "Formatter", icon: "sparkles", shortcut: "Shift+Alt+F", custom: false, action: "" },
@@ -83,6 +85,11 @@ Rectangle {
                 list.push(customActions[c]);
             }
         }
+        if (extensionRadialActions) {
+            for (var e = 0; e < extensionRadialActions.length; e++) {
+                list.push(extensionRadialActions[e]);
+            }
+        }
         return list;
     }
 
@@ -99,6 +106,32 @@ Rectangle {
             if (settingsBackend.get_custom_actions) {
                 customActions = settingsBackend.get_custom_actions() || [];
             }
+        }
+        if (typeof extensionManager !== "undefined" && extensionManager && extensionManager.get_contributed_radial_actions) {
+            var extRaw = extensionManager.get_contributed_radial_actions() || [];
+            var mapped = [];
+            for (var i = 0; i < extRaw.length; i++) {
+                var ra = extRaw[i];
+                if (!ra) continue;
+                var cmd = ra.command || "";
+                mapped.push({
+                    id: ra.id || cmd || ("ext_radial_" + i),
+                    label: ra.title || ra.label || cmd || "Extension Action",
+                    name: ra.title || ra.label || cmd || "Extension Action",
+                    icon: ra.icon || "puzzle",
+                    shortcut: ra.extension_id || "Extension",
+                    custom: false,
+                    isExtensionAction: true,
+                    command: cmd,
+                    action: cmd,
+                    action_type: "extension",
+                    type: "extension",
+                    commands: []
+                });
+            }
+            extensionRadialActions = mapped;
+        } else {
+            extensionRadialActions = [];
         }
     }
 
@@ -184,6 +217,75 @@ Rectangle {
         saveCustomActions();
         if (selectedRadialSlot >= 0 && selectedRadialSlot < radialConfigItems.length) {
             assignActionToSelectedSlot(newAction);
+        }
+    }
+
+    function updateCustomAction(actionId, name, cmdOrCmds, actionType) {
+        if (!actionId || !name || !cmdOrCmds) return;
+        var cmdList = [];
+        if (Array.isArray(cmdOrCmds)) {
+            for (var i = 0; i < cmdOrCmds.length; i++) {
+                var c = (cmdOrCmds[i] || "").trim();
+                if (c.length > 0) cmdList.push(c);
+            }
+        } else if (typeof cmdOrCmds === "string") {
+            var rawLines = cmdOrCmds.split("\n");
+            for (var j = 0; j < rawLines.length; j++) {
+                var l = rawLines[j].trim();
+                if (l.length > 0) cmdList.push(l);
+            }
+        }
+        if (cmdList.length === 0) return;
+
+        var actType = (actionType || "bash").toLowerCase();
+        var updatedObj = null;
+        var list = customActions.slice();
+        for (var k = 0; k < list.length; k++) {
+            if (list[k].id === actionId) {
+                updatedObj = {
+                    id: actionId,
+                    name: name,
+                    label: name,
+                    icon: list[k].icon || "code",
+                    shortcut: (actType === "cmd" ? "CMD" : "Bash"),
+                    action_type: actType,
+                    type: actType,
+                    custom: true,
+                    action: cmdList.join("\n"),
+                    commands: cmdList
+                };
+                list[k] = updatedObj;
+                break;
+            }
+        }
+        if (!updatedObj) return;
+        customActions = list;
+        saveCustomActions();
+
+        // Sync any radial slots already using this custom action
+        var slotsArr = radialConfigItems.slice();
+        var slotsChanged = false;
+        for (var s = 0; s < slotsArr.length; s++) {
+            if (slotsArr[s] && slotsArr[s].id === actionId) {
+                slotsArr[s] = {
+                    slot: slotsArr[s].slot || (s + 1),
+                    id: updatedObj.id,
+                    label: updatedObj.label,
+                    name: updatedObj.name,
+                    icon: updatedObj.icon,
+                    shortcut: updatedObj.shortcut,
+                    custom: true,
+                    action: updatedObj.action,
+                    commands: updatedObj.commands,
+                    action_type: updatedObj.action_type,
+                    type: updatedObj.type
+                };
+                slotsChanged = true;
+            }
+        }
+        if (slotsChanged) {
+            radialConfigItems = slotsArr;
+            saveRadialConfig();
         }
     }
 
@@ -1578,7 +1680,7 @@ Rectangle {
                                             }
                                             Text {
                                                 anchors.horizontalCenter: parent.horizontalCenter
-                                                text: "DGX"
+                                                text: "POD"
                                                 color: theme ? theme.textPrimary : "#cccccc"
                                                 font.pixelSize: 8
                                                 font.bold: true
@@ -1762,20 +1864,40 @@ Rectangle {
                                         model: root.allAvailableActions
 
                                         delegate: Rectangle {
+                                            id: actionCard
+                                            readonly property bool isCardHovered: actionMa.containsMouse || editCustomMa.containsMouse || delCustomMa.containsMouse
                                             Layout.fillWidth: true
-                                            height: 42
+                                            Layout.minimumWidth: 0
+                                            Layout.preferredHeight: 44
+                                            clip: true
                                             radius: 6
-                                            color: actionMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#282d3b") : (theme ? theme.bgSurface : "#1e222d")
-                                            border.color: modelData.custom ? "#38bdf8" : (actionMa.containsMouse ? (theme ? theme.borderFocus : "#4b5563") : (theme ? theme.borderNormal : "#333a4d"))
+                                            color: isCardHovered ? (theme ? theme.bgSurfaceHover : "#282d3b") : (theme ? theme.bgSurface : "#1e222d")
+                                            border.color: modelData.custom ? "#38bdf8" : (isCardHovered ? (theme ? theme.borderFocus : "#4b5563") : (theme ? theme.borderNormal : "#333a4d"))
                                             border.width: 1
+
+                                            MouseArea {
+                                                id: actionMa
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                z: 0
+                                                onClicked: {
+                                                    root.assignActionToSelectedSlot(modelData);
+                                                }
+                                            }
 
                                             RowLayout {
                                                 anchors.fill: parent
                                                 anchors.leftMargin: 10
                                                 anchors.rightMargin: 10
                                                 spacing: 8
+                                                z: 1
 
                                                 VectorIcon {
+                                                    Layout.preferredWidth: 14
+                                                    Layout.preferredHeight: 14
+                                                    Layout.minimumWidth: 14
+                                                    Layout.alignment: Qt.AlignVCenter
                                                     name: modelData.icon || "file"
                                                     size: 14
                                                     color: modelData.custom ? "#38bdf8" : (theme ? theme.accent : "#0078d4")
@@ -1783,27 +1905,71 @@ Rectangle {
 
                                                 Column {
                                                     Layout.fillWidth: true
+                                                    Layout.minimumWidth: 0
+                                                    Layout.alignment: Qt.AlignVCenter
+                                                    clip: true
                                                     spacing: 1
                                                     Text {
+                                                        width: parent.width
                                                         text: modelData.label
                                                         color: theme ? theme.textPrimary : "#ffffff"
                                                         font.pixelSize: 11
                                                         font.bold: true
+                                                        elide: Text.ElideRight
+                                                        maximumLineCount: 1
                                                     }
                                                     Text {
+                                                        width: parent.width
                                                         text: modelData.custom ? ((modelData.action_type === "cmd" ? "CMD: " : "Bash: ") + (modelData.commands && modelData.commands.length > 1 ? (modelData.commands.length + " cmds: " + modelData.commands.join(" && ")) : (modelData.action || (modelData.commands ? modelData.commands.join(" ") : "")))) : (modelData.shortcut || "")
                                                         color: theme ? theme.textMuted : "#888888"
                                                         font.pixelSize: 9
                                                         elide: Text.ElideRight
-                                                        width: 160
+                                                        maximumLineCount: 1
+                                                    }
+                                                }
+
+                                                // Edit button for custom actions
+                                                Rectangle {
+                                                    visible: modelData.custom === true
+                                                    Layout.preferredWidth: 22
+                                                    Layout.minimumWidth: 22
+                                                    Layout.preferredHeight: 22
+                                                    Layout.alignment: Qt.AlignVCenter
+                                                    radius: 3
+                                                    color: editCustomMa.containsMouse ? (theme ? theme.accent : "#38bdf8") : "transparent"
+                                                    VectorIcon {
+                                                        anchors.centerIn: parent
+                                                        name: "pencil"
+                                                        size: 10
+                                                        color: editCustomMa.containsMouse ? "#ffffff" : (theme ? theme.textMuted : "#888888")
+                                                    }
+                                                    ToolTip.visible: editCustomMa.containsMouse
+                                                    ToolTip.text: "Edit commands"
+                                                    MouseArea {
+                                                        id: editCustomMa
+                                                        anchors.fill: parent
+                                                        hoverEnabled: true
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onClicked: function(mouse) {
+                                                            mouse.accepted = true;
+                                                            root.editingCustomActionId = modelData.id;
+                                                            customNameInput.text = modelData.label || modelData.name || "";
+                                                            customTypeCombo.currentIndex = ((modelData.action_type || "").toLowerCase() === "cmd") ? 1 : 0;
+                                                            customCmdsInput.text = (modelData.commands && modelData.commands.length > 0)
+                                                                ? modelData.commands.join("\n")
+                                                                : (modelData.action || "");
+                                                            customCmdsInput.forceActiveFocus();
+                                                        }
                                                     }
                                                 }
 
                                                 // Delete button for custom actions
                                                 Rectangle {
                                                     visible: modelData.custom === true
-                                                    width: 20
-                                                    height: 20
+                                                    Layout.preferredWidth: 22
+                                                    Layout.minimumWidth: 22
+                                                    Layout.preferredHeight: 22
+                                                    Layout.alignment: Qt.AlignVCenter
                                                     radius: 3
                                                     color: delCustomMa.containsMouse ? (theme ? theme.error : "#ef4444") : "transparent"
                                                     VectorIcon {
@@ -1812,20 +1978,25 @@ Rectangle {
                                                         size: 9
                                                         color: delCustomMa.containsMouse ? "#ffffff" : (theme ? theme.textMuted : "#888888")
                                                     }
+                                                    ToolTip.visible: delCustomMa.containsMouse
+                                                    ToolTip.text: "Delete action"
                                                     MouseArea {
                                                         id: delCustomMa
                                                         anchors.fill: parent
                                                         hoverEnabled: true
                                                         cursorShape: Qt.PointingHandCursor
-                                                        onClicked: {
+                                                        onClicked: function(mouse) {
+                                                            mouse.accepted = true;
                                                             root.removeCustomAction(modelData.id);
                                                         }
                                                     }
                                                 }
 
                                                 Rectangle {
-                                                    width: 56
-                                                    height: 22
+                                                    Layout.preferredWidth: 56
+                                                    Layout.minimumWidth: 56
+                                                    Layout.preferredHeight: 22
+                                                    Layout.alignment: Qt.AlignVCenter
                                                     radius: 4
                                                     color: actionMa.containsMouse ? (theme ? theme.accent : "#0078d4") : (theme ? theme.bgInput : "#141822")
                                                     border.color: theme ? theme.borderNormal : "#333a4d"
@@ -1837,16 +2008,6 @@ Rectangle {
                                                         font.pixelSize: 10
                                                         font.bold: true
                                                     }
-                                                }
-                                            }
-
-                                            MouseArea {
-                                                id: actionMa
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: {
-                                                    root.assignActionToSelectedSlot(modelData);
                                                 }
                                             }
                                         }
@@ -1870,7 +2031,9 @@ Rectangle {
                                     spacing: 8
 
                                     Text {
-                                        text: "+ Add Custom Action (Bash script or CMD sequence)"
+                                        text: root.editingCustomActionId !== ""
+                                              ? ("Edit Custom Action: " + (customNameInput.text || "Custom"))
+                                              : "+ Add Custom Action (Bash script or CMD sequence)"
                                         color: theme ? theme.accent : "#38bdf8"
                                         font.pixelSize: 11
                                         font.bold: true
@@ -1948,14 +2111,44 @@ Rectangle {
                                         Item { Layout.fillWidth: true }
 
                                         Rectangle {
-                                            width: 100
+                                            visible: root.editingCustomActionId !== ""
+                                            width: 72
+                                            height: 28
+                                            radius: 4
+                                            color: cancelEditMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2f3d") : (theme ? theme.bgInput : "#141822")
+                                            border.color: theme ? theme.borderNormal : "#333a4d"
+                                            border.width: 1
+
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "Cancel"
+                                                color: theme ? theme.textPrimary : "#ffffff"
+                                                font.pixelSize: 11
+                                            }
+
+                                            MouseArea {
+                                                id: cancelEditMa
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: {
+                                                    root.editingCustomActionId = "";
+                                                    customNameInput.text = "";
+                                                    customCmdsInput.text = "";
+                                                    customTypeCombo.currentIndex = 0;
+                                                }
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            width: 108
                                             height: 28
                                             radius: 4
                                             color: addCustomBtnMa.containsMouse ? (theme ? theme.accentHover : "#1084d8") : (theme ? theme.accent : "#0078d4")
 
                                             Text {
                                                 anchors.centerIn: parent
-                                                text: "Add Action"
+                                                text: root.editingCustomActionId !== "" ? "Save Changes" : "Add Action"
                                                 color: "#ffffff"
                                                 font.pixelSize: 11
                                                 font.bold: true
@@ -1979,7 +2172,12 @@ Rectangle {
                                                             }
                                                         }
                                                         if (cmdList.length > 0) {
-                                                            root.addCustomAction(name, cmdList, customTypeCombo.currentText.toLowerCase());
+                                                            if (root.editingCustomActionId !== "") {
+                                                                root.updateCustomAction(root.editingCustomActionId, name, cmdList, customTypeCombo.currentText.toLowerCase());
+                                                                root.editingCustomActionId = "";
+                                                            } else {
+                                                                root.addCustomAction(name, cmdList, customTypeCombo.currentText.toLowerCase());
+                                                            }
                                                             customNameInput.text = "";
                                                             customCmdsInput.text = "";
                                                         }

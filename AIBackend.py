@@ -5,15 +5,19 @@ Uses CustomApi.py (Playwright ChatGPT client) with intelligent local developer f
 
 import sys
 import os
+import tempfile
 import threading
 import time
 import re
 from typing import Optional, Callable
-from PySide6.QtCore import QObject, Signal, Slot, Property
+from PySide6.QtCore import QObject, Signal, Slot, Property, QUrl
+from PySide6.QtGui import QGuiApplication
+
+_SUPPORTED_IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")
 
 
 def _is_ai_debug_enabled() -> bool:
-    return os.environ.get("DGX_AI_DEBUG", "").strip().lower() in ("1", "true", "yes", "on")
+    return (os.environ.get("POD_AI_DEBUG") or os.environ.get("DGX_AI_DEBUG", "")).strip().lower() in ("1", "true", "yes", "on")
 
 # Reconfigure Windows stdout/stderr to UTF-8 to prevent 'charmap' crashes on Unicode emojis (e.g. 😎, 🔥)
 if sys.platform == "win32":
@@ -52,16 +56,19 @@ def clean_ai_text(text):
 
 
 class AIWorkerThread(threading.Thread):
-    def __init__(self, prompt, callback_chunk, callback_done, callback_error):
+    def __init__(self, prompt, callback_chunk, callback_done, callback_error, image_paths=None):
         super().__init__(daemon=True)
         self.prompt = prompt
+        self.image_paths = [p for p in (image_paths or []) if p and os.path.isfile(p)]
         self.callback_chunk = callback_chunk
         self.callback_done = callback_done
         self.callback_error = callback_error
         self.cancelled = False
+        self._cancel_event = threading.Event()
 
     def cancel(self):
         self.cancelled = True
+        self._cancel_event.set()
 
     def run(self):
         try:
@@ -88,7 +95,9 @@ class AIWorkerThread(threading.Thread):
                     client = ChatGPTClient(headless=True)
                     response = client.ask(
                         self.prompt,
-                        chunk_callback=lambda c: self.callback_chunk(c) if not self.cancelled else None
+                        chunk_callback=lambda c: self.callback_chunk(c) if not self.cancelled else None,
+                        cancel_event=self._cancel_event,
+                        image_paths=self.image_paths or None,
                     )
                 except Exception as api_err:
                     _safe_print(f"[AIBackend] CustomApi query error: {api_err}")
@@ -110,10 +119,10 @@ class AIWorkerThread(threading.Thread):
                 return
 
             # 3. Developer Offline Mock Engine (ONLY behind explicit developer flag DGX_DEV_MOCK_AI=1)
-            if os.environ.get("DGX_DEV_MOCK_AI") == "1":
+            if (os.environ.get("POD_DEV_MOCK_AI") or os.environ.get("DGX_DEV_MOCK_AI")) == "1":
                 mock_response = (
-                    "### DGX Dev Mock Assistant\n\n"
-                    "Developer mock mode is active (`DGX_DEV_MOCK_AI=1`).\n\n"
+                    "### POD Dev Mock Assistant\n\n"
+                    "Developer mock mode is active (`POD_DEV_MOCK_AI=1`).\n\n"
                     "```text\n"
                     f"# Query received:\n{self.prompt[:160]}\n"
                     "```"
@@ -146,6 +155,7 @@ class AIBackend(QObject):
     chunkReceived = Signal(str, str)        # msg_id, chunk
     statusChanged = Signal(str)             # 'idle', 'thinking', 'streaming', 'error'
     errorOccurred = Signal(str)
+    userImagesAttached = Signal(str, list)  # msg_id, list of file:/// URLs
 
     _instance: Optional["AIBackend"] = None
     _custom_resolver: Optional[Callable[[str], str]] = None
@@ -222,10 +232,84 @@ class AIBackend(QObject):
         print(f"[SmartInstall] CustomApi request failed: {err_msg}")
         raise RuntimeError(err_msg)
 
+    @Slot(result=bool)
+    def clipboard_has_image(self) -> bool:
+        try:
+            cb = QGuiApplication.clipboard()
+            if cb is None:
+                return False
+            md = cb.mimeData()
+            if md is None:
+                return False
+            if md.hasImage():
+                return True
+            if md.hasUrls():
+                for u in md.urls():
+                    if u.isLocalFile() and u.toLocalFile().lower().endswith(_SUPPORTED_IMAGE_EXTS):
+                        return True
+        except Exception:
+            pass
+        return False
+
+    @Slot(result=list)
+    def paste_clipboard_images(self) -> list:
+        """Saves clipboard image to a temp PNG or collects local image URLs."""
+        paths = []
+        try:
+            cb = QGuiApplication.clipboard()
+            if cb is None:
+                return paths
+            md = cb.mimeData()
+            if md is None:
+                return paths
+            if md.hasUrls():
+                for u in md.urls():
+                    if u.isLocalFile():
+                        lp = u.toLocalFile()
+                        if os.path.isfile(lp) and lp.lower().endswith(_SUPPORTED_IMAGE_EXTS):
+                            paths.append(lp)
+                if paths:
+                    return paths
+            if md.hasImage():
+                img = cb.image()
+                if img is not None and not img.isNull():
+                    out_dir = os.path.join(tempfile.gettempdir(), "pod_ai_images")
+                    os.makedirs(out_dir, exist_ok=True)
+                    out_path = os.path.join(out_dir, f"paste_{int(time.time() * 1000)}.png")
+                    if img.save(out_path, "PNG"):
+                        paths.append(out_path)
+        except Exception as e:
+            _safe_print(f"[AIBackend] Clipboard image paste error: {e}")
+        return paths
+
+    @Slot(str, result=str)
+    def normalize_image_url(self, raw_url: str) -> str:
+        """Converts a file:// URL or local path to a verified local image path, or ''."""
+        raw = str(raw_url or "").strip()
+        if not raw:
+            return ""
+        path = raw
+        if raw.startswith("file://"):
+            path = QUrl(raw).toLocalFile()
+        if path and os.path.isfile(path) and path.lower().endswith(_SUPPORTED_IMAGE_EXTS):
+            return os.path.normpath(path)
+        return ""
+
+    @Slot(str, result=str)
+    def path_to_file_url(self, local_path: str) -> str:
+        if not local_path:
+            return ""
+        return QUrl.fromLocalFile(local_path).toString()
+
     @Slot(str)
     @Slot(str, str)
-    def send_message(self, prompt, internal_instruction=""):
-        if not prompt or not prompt.strip():
+    @Slot(str, str, list)
+    def send_message(self, prompt, internal_instruction="", image_paths=None):
+        valid_images = [
+            p for p in (image_paths or [])
+            if isinstance(p, str) and p and os.path.isfile(p)
+        ]
+        if (not prompt or not prompt.strip()) and not valid_images:
             return
 
         if self.active_worker and self.active_worker.is_alive():
@@ -237,8 +321,8 @@ class AIBackend(QObject):
         self.current_msg_id += 1
         msg_id_str = f"msg_{self.current_msg_id}"
 
-        display_prompt = prompt.strip()
-        worker_prompt = prompt.strip()
+        display_prompt = (prompt or "").strip()
+        worker_prompt = (prompt or "").strip()
 
         # If internal_instruction was explicitly passed (e.g. from custom prompt), prepend it
         if internal_instruction and internal_instruction.strip():
@@ -263,7 +347,13 @@ class AIBackend(QObject):
             _safe_print(f"[AI_DIAGNOSTIC_STAGE_2] Full prompt (with whitespace visible): {repr(worker_prompt or '')}")
 
         # Emit user message for UI display - ONLY user visible prompt, NEVER internal instruction
-        self.messageReceived.emit(f"user_{self.current_msg_id}", "user", display_prompt)
+        user_msg_id = f"user_{self.current_msg_id}"
+        self.messageReceived.emit(user_msg_id, "user", display_prompt)
+        if valid_images:
+            self.userImagesAttached.emit(
+                user_msg_id,
+                [QUrl.fromLocalFile(p).toString() for p in valid_images],
+            )
         self.statusChanged.emit("thinking")
 
         def on_chunk(chunk):
@@ -293,7 +383,7 @@ class AIBackend(QObject):
             self.errorOccurred.emit(err_msg)
             self.statusChanged.emit("error")
 
-        self.active_worker = AIWorkerThread(worker_prompt, on_chunk, on_done, on_error)
+        self.active_worker = AIWorkerThread(worker_prompt, on_chunk, on_done, on_error, image_paths=valid_images)
         self.active_worker.start()
 
     @Slot()

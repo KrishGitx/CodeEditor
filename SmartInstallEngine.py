@@ -38,8 +38,8 @@ from smart_engine.prompt import build_smart_prompt, parse_smart_response
 
 def _get_marketplace_extensions() -> Dict[str, Dict[str, Any]]:
     try:
-        from ExtensionManager import DGX_MARKETPLACE_EXTENSIONS
-        return DGX_MARKETPLACE_EXTENSIONS
+        from ExtensionManager import POD_MARKETPLACE_EXTENSIONS
+        return POD_MARKETPLACE_EXTENSIONS
     except Exception:
         return {}
 
@@ -113,7 +113,7 @@ def get_official_manual_fallback(tool_name: str, reason: str = "") -> Dict[str, 
         "runtimeUrl": "",
         "actionRequired": f"Install {tool_name} using your system's package manager or official installer.",
         "verificationCommand": f"{tool_name} --version",
-        "resumeNote": f"DGX Studio will automatically detect {tool_name} once it is available on PATH.",
+        "resumeNote": f"POD Studio will automatically detect {tool_name} once it is available on PATH.",
         "command": "",
         "steps": [],
         "source": "manual_fallback"
@@ -331,9 +331,9 @@ def set_test_portable_download_hook(hook: Optional[Callable[[str, str], bool]]):
 
 def get_managed_tools_dir() -> str:
 
-    """Returns the dedicated managed tools directory (~/.dgx/tools/)."""
+    """Returns the dedicated managed tools directory (~/.pod/tools/)."""
 
-    path = os.path.join(os.path.expanduser("~"), ".dgx", "tools")
+    path = os.path.join(os.path.expanduser("~"), ".pod", "tools")
 
     os.makedirs(path, exist_ok=True)
 
@@ -423,7 +423,7 @@ def install_portable_runtime(
 
                 official_url,
 
-                headers={"User-Agent": "DGX-Studio-SmartInstall/1.0"}
+                headers={"User-Agent": "POD-Studio-SmartInstall/1.0"}
 
             )
 
@@ -1129,7 +1129,7 @@ class SmartInstallMixin:
 
             samples = {
 
-                "rust": "fn main(){println!(\"DGX\");}",
+                "rust": "fn main(){println!(\"POD\");}",
 
                 "java": "class Test{public static void main(String[] args){System.out.println(1);}}",
 
@@ -2134,7 +2134,7 @@ class SmartInstallMixin:
 
         return (
 
-            "You are an AI developer environment resolver for DGX Studio.\n"
+            "You are an AI developer environment resolver for POD Studio.\n"
 
             "Your job is to SOLVE the detected environment or dependency problem. You must NOT merely repeat or echo the error.\n\n"
 
@@ -3166,7 +3166,7 @@ class SmartInstallMixin:
 
         preamble = (
 
-            "You are DGX Studio's post-install diagnostic and recovery AI.\n\n"
+            "You are POD Studio's post-install diagnostic and recovery AI.\n\n"
 
             "A dependency may have installed successfully but still fail during its\n"
 
@@ -4131,7 +4131,7 @@ class SmartInstallMixin:
 
 
 
-        if command.startswith("dgx:extension") or command.startswith("dgx_extension"):
+        if command.startswith(("pod:extension", "pod_extension", "dgx:extension", "dgx_extension")):
 
             parts = command.split()
 
@@ -5582,7 +5582,7 @@ class SmartInstallMixin:
 
             "app": {
 
-                "name": "DGX Studio",
+                "name": "POD Studio",
 
                 "currentVersion": "1.0.0",
 
@@ -5934,7 +5934,7 @@ class SmartInstallMixin:
 
         """
 
-        Checks whether a compatible extension exists in DGX Studio Extensions marketplace
+        Checks whether a compatible extension exists in POD Studio Extensions marketplace
 
         or local installed extensions. Prefers activation of installed disabled extensions.
 
@@ -6477,7 +6477,7 @@ class SmartInstallMixin:
 
         """
 
-        AI-driven workflow failure recovery across all DGX Studio workflows.
+        AI-driven workflow failure recovery across all POD Studio workflows.
 
         Collects failure context, diagnoses with SmartEngine, and returns actionable proposal.
 
@@ -6865,7 +6865,7 @@ class SmartInstallMixin:
 
 
 
-        prompt = f"""You are DGX Studio's AI Command Planner and Error Recovery Engine.
+        prompt = f"""You are POD Studio's AI Command Planner and Error Recovery Engine.
 
 Your job is to analyze the operational failure and propose a structured sequence of safe, individual commands to diagnose, install, configure, or verify developer tools and dependencies.
 

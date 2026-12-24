@@ -42,7 +42,7 @@ Rectangle {
             anchors.fill: parent
             spacing: 14
 
-            // DGX Studio Title & Subtitle
+            // POD Studio Title & Subtitle
             ColumnLayout {
                 Layout.alignment: Qt.AlignHCenter
                 spacing: 4
@@ -288,9 +288,6 @@ Rectangle {
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: {
-                                        if (typeof backend !== "undefined" && backend && backend.open_Workspace) {
-                                            backend.open_Workspace(modelData.path);
-                                        }
                                         root.openRecentRequested(modelData.path);
                                     }
                                 }

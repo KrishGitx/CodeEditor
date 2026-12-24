@@ -14,7 +14,7 @@ Rectangle {
     readonly property string extId: extensionData ? (extensionData.id || extensionData.name || "") : ""
     readonly property string extName: extensionData ? (extensionData.name || extensionData.id || "Extension") : "Extension"
     readonly property string extVersion: extensionData ? ("v" + (extensionData.version || "1.0.0")) : "v1.0.0"
-    readonly property string extAuthor: extensionData ? (extensionData.author || "DGX Studio") : "DGX Studio"
+    readonly property string extAuthor: extensionData ? (extensionData.author || "POD Studio") : "POD Studio"
     readonly property string extDescription: extensionData ? (extensionData.description || "Provides language support, syntax highlighting, and formatting tools.") : ""
     property bool installedOverride: false
     property bool enabledOverride: false
@@ -90,13 +90,20 @@ Rectangle {
                     radius: 8
                     color: {
                         var n = (root.extName).toLowerCase();
+                        if (n.indexOf("yt music") !== -1 || n.indexOf("youtube") !== -1) return "#221212";
                         if (n.indexOf("react") !== -1) return "#087ea4";
                         if (n.indexOf("astro") !== -1) return "#bc52ee";
                         if (n.indexOf("unity") !== -1) return "#222c37";
-                        if (n.indexOf("godot") !== -1) return "#478cbf";
+                        if (n.indexOf("godot") !== -1 || n.indexOf("gdscript") !== -1) return "#1e293b";
                         if (n.indexOf("rust") !== -1) return "#b7410e";
-                        if (n.indexOf("python") !== -1) return "#3572A5";
-                        if (n.indexOf("c++") !== -1 || n.indexOf("c/") !== -1) return "#00599C";
+                        if (n.indexOf("python") !== -1) return "#1e2633";
+                        if (n.indexOf("c++") !== -1 || n.indexOf("c/") !== -1) return "#004482";
+                        if (n.indexOf("c#") !== -1 || n.indexOf("csharp") !== -1) return "#241633";
+                        if (n.indexOf("javascript") !== -1 || n.indexOf("typescript") !== -1) return "#1f1d14";
+                        if (n.indexOf("go ") !== -1 || n === "go") return "#10242c";
+                        if (n.indexOf("json") !== -1) return "#e5e7eb";
+                        if (n.indexOf("qml") !== -1) return "#132619";
+                        if (n.indexOf("volume") !== -1) return "#15232e";
                         if (n.indexOf("java") !== -1) return "#b07219";
                         return (typeof theme !== "undefined" && theme) ? theme.bgSurface : "#2a2d2e";
                     }
@@ -108,9 +115,13 @@ Rectangle {
                         anchors.centerIn: parent
                         width: 52
                         height: 52
+                        sourceSize: Qt.size(104, 104)
                         fillMode: Image.PreserveAspectFit
                         asynchronous: true
-                        source: (root.extensionData && (root.extensionData.iconUrl || root.extensionData.icon)) ? (root.extensionData.iconUrl || root.extensionData.icon) : ""
+                        source: {
+                            var s = (root.extensionData && (root.extensionData.iconUrl || root.extensionData.icon)) ? String(root.extensionData.iconUrl || root.extensionData.icon) : "";
+                            return (s.indexOf("/") !== -1 || s.indexOf("\\") !== -1 || s.indexOf(".") !== -1) ? s : "";
+                        }
                         visible: status === Image.Ready
                     }
 

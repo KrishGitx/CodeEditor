@@ -1,5 +1,5 @@
 """
-smart_engine.actions - Generic Extensible Action Model & Safety Validation for DGX Studio.
+smart_engine.actions - Generic Extensible Action Model & Safety Validation for POD Studio.
 Supports shell commands, environment/config updates, extension lifecycle actions,
 and diagnostic inspection probes.
 """
@@ -13,7 +13,7 @@ from typing import Dict, Any, Optional, Tuple, Callable
 
 class SmartAction:
     """
-    Represents a discrete, verifiable recovery action in DGX Studio.
+    Represents a discrete, verifiable recovery action in POD Studio.
     """
     def __init__(
         self,
@@ -231,7 +231,7 @@ class SmartSafetyGuard:
 
 class ActionRegistry:
     """
-    Registry for action executors. Allows DGX Studio extensions and core
+    Registry for action executors. Allows POD Studio extensions and core
     to register action handlers without modifying the SmartEngine core.
     """
     def __init__(self):

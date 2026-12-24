@@ -1,5 +1,5 @@
 """
-smart_engine.engine - Central Smart AI Coordinator & Recovery Engine for DGX Studio.
+smart_engine.engine - Central Smart AI Coordinator & Recovery Engine for POD Studio.
 """
 
 import os
@@ -16,7 +16,7 @@ from smart_engine.prompt import build_smart_prompt, parse_smart_response, SMART_
 
 class SmartEngine:
     """
-    General-purpose, AI-driven problem-solving and recovery engine inside DGX Studio.
+    General-purpose, AI-driven problem-solving and recovery engine inside POD Studio.
     Coordinates context collection, AI diagnosis, user decisions, safety checks,
     and closed-loop action execution.
     """

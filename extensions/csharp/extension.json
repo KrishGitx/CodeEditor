@@ -1,11 +1,11 @@
 {
-  "id": "dgx.csharp",
+  "id": "pod.csharp",
   "name": "C# Language Extension",
   "main": "main.py",
-  "icon": "code",
+  "icon": "icon.svg",
   "version": "1.0.0",
-  "description": "C# / .NET / Unity language support and Roslyn compiler diagnostics via dotnet",
-  "author": "DGX Studio",
+  "description": "Language support and live error checking for C# and .NET files (.cs, .csx).\n\nWhat it includes:\n• Code navigation and completions powered by the built-in C# language server\n• Live Roslyn compiler error and warning checks right inside the editor\n• Works smoothly for standard .NET apps and standalone C# scripts\n\nHow it works:\nStarts the built-in C# LSPDaemon for editor intelligence and runs Roslyn checks through your installed dotnet SDK whenever you work on .cs or .csx files, underlining errors with exact line numbers and messages.",
+  "author": "POD Studio",
   "languages": [
     "csharp"
   ],

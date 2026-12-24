@@ -45,7 +45,6 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
 
-from MusicPlayer import MusicPlayer
 from HighlighterEngine import MultiLanguageHighlighter
 from AIBackend import AIBackend
 from TerminalBackend import TerminalBackend
@@ -1978,7 +1977,7 @@ class EditorBackend(DiagnosticsMixin, QObject):
                                 if name.lower() not in self.IGNORED_WORKSPACE_DIRS and not name.startswith("."):
                                     subdirs.append((name, entry.path))
                             elif entry.is_file(follow_symlinks=False):
-                                if not name.startswith(".") and name.lower() not in ("thumbs.db", "desktop.ini"):
+                                if name.lower() not in ("thumbs.db", "desktop.ini", ".ds_store"):
                                     files.append((name, entry.path))
                         except (PermissionError, OSError):
                             continue
@@ -2930,8 +2929,8 @@ if __name__ == "__main__":
         print("[main.py] QtWebEngineQuick initialization notice:", we_err)
 
     app = QGuiApplication(sys.argv)
-    app.setApplicationName("DGX Studio")
-    app.setOrganizationName("DGX")
+    app.setApplicationName("POD Studio")
+    app.setOrganizationName("POD")
 
     fmt = QSurfaceFormat()
     fmt.setAlphaBufferSize(8)
@@ -2942,7 +2941,6 @@ if __name__ == "__main__":
 
     # Initialize backend singleton services
     backend = EditorBackend()
-    musicPlayer = MusicPlayer()
     aiBackend = AIBackend()
     terminalBackend = TerminalBackend()
     settingsBackend = SettingsBackend()
@@ -2950,9 +2948,11 @@ if __name__ == "__main__":
     backend.extension_manager.ai_backend = aiBackend
     backend.extension_manager._terminal_backend = terminalBackend
     backend.extension_manager.settings_backend = settingsBackend
-    backend.extension_manager.music_player = musicPlayer
+    # MusicPlayer is provided by the built-in pod.yt_music extension (None when disabled)
+    musicPlayer = getattr(backend.extension_manager, "music_player", None)
 
     # Register root context properties
+    backend.extension_manager._qml_root_context = engine.rootContext()
     engine.rootContext().setContextProperty("backend", backend)
     engine.rootContext().setContextProperty("extensionManager", backend.extension_manager)
     engine.rootContext().setContextProperty("musicPlayer", musicPlayer)

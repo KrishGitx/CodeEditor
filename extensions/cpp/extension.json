@@ -1,9 +1,9 @@
 {
-  "id": "dgx.cpp",
+  "id": "pod.cpp",
   "name": "C/C++ Language Extension",
   "version": "1.0.0",
-  "description": "C and C++ language support with clang-format provider",
-  "author": "DGX Studio",
+  "description": "Code editing and formatting support for C, C++, and CUDA files (.c, .cpp, .cc, .cxx, .h, .hpp, .cu).\n\nWhat it includes:\n• Automatic formatting for C, C++, and CUDA source and header files\n• Matches your editor's configured tab width automatically\n• Guided setup for installing or locating clang-format\n\nHow it works:\nRuns clang-format whenever you format a file so spacing, braces, and indentation stay consistent. If clang-format isn't installed yet, POD Studio shows a quick install option (pip install clang-format) or lets you point directly to an existing binary on disk.",
+  "author": "POD Studio",
   "languages": [
     "c",
     "cpp",
@@ -42,5 +42,5 @@
       "instructions": "Requires standalone clang-format (~3MB). Click 'Install Formatter' for automated lightweight installation, or locate an existing binary on your disk."
     }
   },
-  "icon": "cpu"
+  "icon": "icon.svg"
 }

@@ -133,7 +133,7 @@ function getIconUri(name, colorObj, size, strokeWidth) {
     var colStr = colorObj ? colorObj.toString() : "#94a3b8";
     var hex = (colStr.length === 9 && colStr.charAt(0) === "#") ? ("#" + colStr.substring(3)) : colStr;
     var alpha = (colorObj && colorObj.a !== undefined) ? Number(colorObj.a).toFixed(2) : "1.00";
-    var sw = (strokeWidth > 0) ? (strokeWidth * (24.0 / Math.max(8, size || 16))).toFixed(2) : "1.75";
+    var sw = (strokeWidth > 0) ? (strokeWidth * (24.0 / Math.max(8, size || 16))).toFixed(2) : "1.35";
     var key = name + "|" + hex + "|" + alpha + "|" + sw;
     if (_uriCache[key]) return _uriCache[key];
 

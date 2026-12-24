@@ -1,5 +1,5 @@
 """
-smart_engine - General-Purpose AI Problem-Solving and Recovery Architecture for DGX Studio.
+smart_engine - General-Purpose AI Problem-Solving and Recovery Architecture for POD Studio.
 """
 
 from smart_engine.actions import SmartAction, CommandRecord, SmartSafetyGuard, ActionRegistry

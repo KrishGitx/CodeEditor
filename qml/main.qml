@@ -1300,7 +1300,7 @@ Window {
                     }
                 }
                 onCloseTabRequested: editorArea.closeActiveTab()
-                onToggleWhiteboardRequested: editorArea.openWhiteboardTab()
+                onToggleWhiteboardRequested: Qt.callLater(function() { editorArea.openWhiteboardTab(); })
             }
         }
     }
@@ -1334,7 +1334,7 @@ Window {
 
     function openWorkspaceFolder(path) {
         if (!path) return;
-        var cleanPath = path.toString().replace(/^file:\/\/\//, "");
+        var cleanPath = decodeURIComponent(path.toString().replace(/^file:\/\/\//, ""));
         // 1. Save current workspace's open files session
         if (typeof editorArea !== "undefined" && editorArea && editorArea.saveWorkspaceSession) {
             editorArea.saveWorkspaceSession();
@@ -1351,7 +1351,15 @@ Window {
         if (typeof settingsBackend !== "undefined" && settingsBackend && settingsBackend.add_recent_project) {
             settingsBackend.add_recent_project(cleanPath);
         }
-        // 5. Restore files that were open in this project
+        // 5. Open terminal in the project directory
+        if (typeof terminalBackend !== "undefined" && terminalBackend && terminalBackend.set_cwd) {
+            terminalBackend.set_cwd(cleanPath);
+        }
+        mainWindow.terminalVisible = true;
+        if (typeof terminalPanel !== "undefined" && terminalPanel) {
+            terminalPanel.activeTab = "TERMINAL";
+        }
+        // 6. Restore files that were open in this project
         if (typeof editorArea !== "undefined" && editorArea && editorArea.restoreWorkspaceSession) {
             Qt.callLater(function() {
                 editorArea.restoreWorkspaceSession(cleanPath);

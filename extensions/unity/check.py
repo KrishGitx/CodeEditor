@@ -48,7 +48,7 @@ def build_unity_shadow_csproj(unity_root: str) -> str:
                 break
 
     proj_hash = hashlib.md5(unity_root.lower().encode("utf-8")).hexdigest()[:10]
-    shadow_dir = os.path.join(tempfile.gettempdir(), f"dgx_unity_cs_{proj_hash}")
+    shadow_dir = os.path.join(tempfile.gettempdir(), f"pod_unity_cs_{proj_hash}")
     os.makedirs(shadow_dir, exist_ok=True)
     csproj_path = os.path.join(shadow_dir, "UnityShadow.csproj")
 
@@ -64,8 +64,8 @@ def build_unity_shadow_csproj(unity_root: str) -> str:
 
     ig_cs = ET.SubElement(proj_el, "ItemGroup")
     assets_dir = os.path.join(unity_root, "Assets")
-    buf_file = os.environ.get("DGX_BUFFER_FILE", "")
-    target_file = os.environ.get("DGX_TARGET_FILE", "")
+    buf_file = os.environ.get("POD_BUFFER_FILE") or os.environ.get("DGX_BUFFER_FILE", "")
+    target_file = os.environ.get("POD_TARGET_FILE") or os.environ.get("DGX_TARGET_FILE", "")
     norm_target = os.path.normcase(os.path.abspath(target_file)) if target_file else ""
     for cs_file in glob.glob(os.path.join(assets_dir, "**", "*.cs"), recursive=True):
         if os.sep + "Editor" + os.sep in cs_file:

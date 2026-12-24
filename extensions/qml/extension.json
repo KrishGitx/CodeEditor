@@ -1,9 +1,9 @@
 {
-  "id": "dgx.qml",
+  "id": "pod.qml",
   "name": "QML Language Extension",
   "version": "1.0.0",
-  "description": "Qt QML language support with qmlformat provider",
-  "author": "DGX Studio",
+  "description": "Language support and formatting for Qt Quick / QML files (.qml).\n\nWhat it includes:\n• Official Qt formatting for QML layouts, bindings, and components\n• Respects your editor's configured tab width automatically\n• Ready out of the box with PySide6\n\nHow it works:\nRuns Qt's qmlformat tool (included with PySide6) on your .qml file to organize properties, spacing, and indentation according to official Qt Quick formatting conventions.",
+  "author": "POD Studio",
   "languages": [
     "qml"
   ],
@@ -32,5 +32,5 @@
       "instructions": "Official Qt QML code formatter from the PySide6 package."
     }
   },
-  "icon": "layers"
+  "icon": "icon.svg"
 }

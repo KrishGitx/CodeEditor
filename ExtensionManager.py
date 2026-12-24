@@ -1,6 +1,6 @@
 """[]
 
-ExtensionManager.py - Modular Extension Architecture for DGX Studio
+ExtensionManager.py - Modular Extension Architecture for POD Studio
 
 Manages extension discovery, manifest loading, local installation, permissions inspection,
 
@@ -52,7 +52,7 @@ from PySide6.QtCore import QObject, Signal, Slot, Property, QUrl, Qt, QCoreAppli
 
 from PySide6.QtGui import QGuiApplication, QKeySequence
 
-from ExtensionSDK import DGXExtensionContext, _active_contexts
+from ExtensionSDK import PODExtensionContext, DGXExtensionContext, _active_contexts
 from ToolResolver import (
     get_current_os,
     _sanitize_secrets,
@@ -85,7 +85,7 @@ from SmartInstallEngine import (
 
 
 
-# DGXExtensionContext imported from ExtensionSDK with full UI, Audio, Settings, and Particle capabilities
+# PODExtensionContext imported from ExtensionSDK with full UI, Audio, Settings, and Particle capabilities
 
 
 
@@ -107,7 +107,7 @@ class Extension:
 
         self.description: str = manifest.get("description", "")
 
-        self.author: str = manifest.get("author", manifest.get("publisher", "DGX Community"))
+        self.author: str = manifest.get("author", manifest.get("publisher", "POD Community"))
 
         self.publisher: str = manifest.get("publisher", self.author)
 
@@ -566,6 +566,18 @@ class Extension:
 
 
 
+    def _resolve_icon_url(self) -> str:
+        ic = str(self.icon or "").strip()
+        if not ic:
+            return ""
+        if ic.startswith(("http://", "https://", "file://", "qrc:/")):
+            return ic
+        if "/" in ic or "\\" in ic or "." in ic:
+            candidate = os.path.normpath(os.path.join(self.path, ic))
+            if os.path.isfile(candidate):
+                return QUrl.fromLocalFile(candidate).toString()
+        return ""
+
     def to_dict(self) -> dict:
         now_t = time.time()
         cache = getattr(self, "_fmt_status_cache", None)
@@ -589,6 +601,8 @@ class Extension:
 
             "description": self.description,
 
+            "shortDescription": (self.description.split("\n", 1)[0].strip() if self.description else ""),
+
             "author": self.author,
 
             "publisher": self.publisher,
@@ -596,6 +610,8 @@ class Extension:
             "main": self.main,
 
             "icon": self.icon,
+
+            "iconUrl": self._resolve_icon_url(),
 
             "permissions": self.permissions,
 
@@ -789,15 +805,17 @@ class ExtensionManager(SmartInstallMixin, QObject):
 
         self.built_in_dir = os.path.join(self.base_dir, "extensions")
 
-        self.user_extensions_dir = os.path.join(os.path.expanduser("~"), ".dgx", "extensions")
+        self._migrate_legacy_dgx_dir()
 
-        self.state_file = os.path.join(os.path.expanduser("~"), ".dgx", "disabled_extensions.json")
+        self.user_extensions_dir = os.path.join(os.path.expanduser("~"), ".pod", "extensions")
 
-        self.custom_paths_file = os.path.join(os.path.expanduser("~"), ".dgx", "custom_formatter_paths.json")
+        self.state_file = os.path.join(os.path.expanduser("~"), ".pod", "disabled_extensions.json")
 
-        self.tool_runtimes_file = os.path.join(os.path.expanduser("~"), ".dgx", "tool_runtimes.json")
+        self.custom_paths_file = os.path.join(os.path.expanduser("~"), ".pod", "custom_formatter_paths.json")
 
-        self.custom_runners_file = os.path.join(os.path.expanduser("~"), ".dgx", "custom_runners.json")
+        self.tool_runtimes_file = os.path.join(os.path.expanduser("~"), ".pod", "tool_runtimes.json")
+
+        self.custom_runners_file = os.path.join(os.path.expanduser("~"), ".pod", "custom_runners.json")
 
 
 
@@ -850,7 +868,7 @@ class ExtensionManager(SmartInstallMixin, QObject):
 
         self._editor_context_provider: Optional[Callable] = None
 
-        self.extension_settings_file = os.path.join(os.path.expanduser("~"), ".dgx", "extension_settings.json")
+        self.extension_settings_file = os.path.join(os.path.expanduser("~"), ".pod", "extension_settings.json")
 
         self._load_saved_custom_settings()
         self._ensure_sdk_installed()
@@ -873,7 +891,7 @@ class ExtensionManager(SmartInstallMixin, QObject):
         self._contributed_file_icons: List[dict] = []
 
         self._contributed_icon_themes: Dict[str, dict] = {}
-        self._icon_theme_config_file = os.path.join(os.path.expanduser("~"), ".dgx", "icon_theme_config.json")
+        self._icon_theme_config_file = os.path.join(os.path.expanduser("~"), ".pod", "icon_theme_config.json")
         self._active_icon_theme_id: str = "none"
         self._active_icon_cache: dict = {}
 
@@ -886,6 +904,8 @@ class ExtensionManager(SmartInstallMixin, QObject):
         self.editor_backend = None
 
         self.ai_backend = None
+
+        self.music_player = None
 
         self._formatter_manager = None
 
@@ -952,6 +972,57 @@ class ExtensionManager(SmartInstallMixin, QObject):
         return None
 
 
+
+
+    @staticmethod
+    def _remap_legacy_id(val: str) -> str:
+        if isinstance(val, str):
+            if val.startswith("dgx."):
+                return "pod." + val[4:]
+            if val.startswith("dgx:"):
+                return "pod:" + val[4:]
+        return val
+
+    @classmethod
+    def _remap_legacy_json(cls, obj):
+        if isinstance(obj, list):
+            return [cls._remap_legacy_id(x) if isinstance(x, str) else cls._remap_legacy_json(x) for x in obj]
+        if isinstance(obj, dict):
+            return {
+                (cls._remap_legacy_id(k) if isinstance(k, str) else k): cls._remap_legacy_json(v)
+                for k, v in obj.items()
+            }
+        return obj
+
+    def _migrate_legacy_dgx_dir(self):
+        legacy_dir = os.path.join(os.path.expanduser("~"), ".dgx")
+        target_dir = os.path.join(os.path.expanduser("~"), ".pod")
+        if not os.path.isdir(legacy_dir) or os.path.exists(target_dir):
+            return
+        try:
+            shutil.copytree(legacy_dir, target_dir)
+            for fname in (
+                "disabled_extensions.json",
+                "extension_settings.json",
+                "custom_formatter_paths.json",
+                "tool_runtimes.json",
+            ):
+                fpath = os.path.join(target_dir, fname)
+                if os.path.isfile(fpath):
+                    try:
+                        with open(fpath, "r", encoding="utf-8") as fh:
+                            data = json.load(fh)
+                        with open(fpath, "w", encoding="utf-8") as fh:
+                            json.dump(self._remap_legacy_json(data), fh, indent=2)
+                    except Exception as ex_f:
+                        print(f"[ExtensionManager] Notice migrating {fname}: {ex_f}")
+            old_pth = os.path.join(target_dir, "sdk", "dgx_studio_sdk.pth")
+            new_pth = os.path.join(target_dir, "sdk", "pod_studio_sdk.pth")
+            if os.path.isfile(old_pth) and not os.path.exists(new_pth):
+                os.replace(old_pth, new_pth)
+            print("[ExtensionManager] Migrated legacy ~/.dgx -> ~/.pod (original ~/.dgx kept intact).")
+        except Exception as ex:
+            print(f"[ExtensionManager] Notice migrating legacy ~/.dgx: {ex}")
 
     def _load_disabled_state(self) -> set:
 
@@ -1272,6 +1343,16 @@ class ExtensionManager(SmartInstallMixin, QObject):
                                 print(f"[ExtensionManager] Skipping Node.js extension '{ext_id}' from loading (requires VS Code Node.js extension host).")
                                 continue
 
+                        if is_user and ext_id in self._extensions:
+                            existing_ver = str(getattr(self._extensions[ext_id], "version", "0.0.0"))
+                            new_ver = str(manifest.get("version", "0.0.0"))
+                            try:
+                                from packaging.version import Version
+                                if Version(new_ver) < Version(existing_ver):
+                                    continue
+                            except Exception:
+                                pass
+
                         custom_p = self._custom_paths.get(ext_id, "")
                         self._loaded_manifests[ext_id] = (item, manifest)
                         self._extensions[ext_id] = Extension(
@@ -1452,7 +1533,7 @@ class ExtensionManager(SmartInstallMixin, QObject):
             if "display-p3" not in content:
                 return path
 
-            cache_dir = os.path.join(os.path.expanduser("~"), ".dgx", "cache", "sanitized_icons")
+            cache_dir = os.path.join(os.path.expanduser("~"), ".pod", "cache", "sanitized_icons")
             os.makedirs(cache_dir, exist_ok=True)
             import hashlib
             h = hashlib.sha256(path.encode("utf-8")).hexdigest()[:16]
@@ -1620,7 +1701,7 @@ class ExtensionManager(SmartInstallMixin, QObject):
         return ""
 
     def _ensure_sdk_installed(self):
-        """Ensures ExtensionSDK is installed into active Python site-packages and ~/.dgx/sdk when changed."""
+        """Ensures ExtensionSDK is installed into active Python site-packages and ~/.pod/sdk when changed."""
         try:
             import site
             import shutil
@@ -1633,7 +1714,7 @@ class ExtensionManager(SmartInstallMixin, QObject):
             expected_pth = self.base_dir + "\n"
 
             sdk_dirs = [
-                os.path.join(os.path.expanduser("~"), ".dgx", "sdk")
+                os.path.join(os.path.expanduser("~"), ".pod", "sdk")
             ]
             try:
                 sdk_dirs.extend(site.getsitepackages())
@@ -1659,7 +1740,7 @@ class ExtensionManager(SmartInstallMixin, QObject):
                     if need_copy:
                         shutil.copy2(src_sdk, dest)
 
-                    pth = os.path.join(d, "dgx_studio_sdk.pth")
+                    pth = os.path.join(d, "pod_studio_sdk.pth")
                     need_pth = True
                     if os.path.isfile(pth):
                         try:
@@ -1676,7 +1757,7 @@ class ExtensionManager(SmartInstallMixin, QObject):
 
             if self.base_dir not in sys.path:
                 sys.path.insert(0, self.base_dir)
-            user_sdk_dir = os.path.join(os.path.expanduser("~"), ".dgx", "sdk")
+            user_sdk_dir = os.path.join(os.path.expanduser("~"), ".pod", "sdk")
             if user_sdk_dir not in sys.path:
                 sys.path.insert(0, user_sdk_dir)
         except Exception as e:
@@ -1713,15 +1794,15 @@ class ExtensionManager(SmartInstallMixin, QObject):
 
         main_py = os.path.join(ext_dir, "main.py")
         snippet = f'''"""
-{clean_name} - DGX Studio Custom Extension
+{clean_name} - POD Studio Custom Extension
 """
 import os
 import sys
-from ExtensionSDK import DGXExtensionContext
+from ExtensionSDK import PODExtensionContext
 
-_ctx: DGXExtensionContext = None
+_ctx: PODExtensionContext = None
 
-def activate(ctx: DGXExtensionContext):
+def activate(ctx: PODExtensionContext):
     global _ctx
     _ctx = ctx
     print(f"[{clean_name}] Extension activated!")
@@ -1769,7 +1850,7 @@ def on_shortcut_triggered():
 
         try:
 
-            spec = importlib.util.spec_from_file_location(f"dgx_ext_{ext.id.replace('.', '_')}", entry_path)
+            spec = importlib.util.spec_from_file_location(f"pod_ext_{ext.id.replace('.', '_')}", entry_path)
 
             if spec and spec.loader:
 
@@ -1788,7 +1869,7 @@ def on_shortcut_triggered():
 
                 # Call activate(context) if implemented
                 if hasattr(module, "activate"):
-                    ctx = DGXExtensionContext(ext.id, self)
+                    ctx = PODExtensionContext(ext.id, self)
                     module.activate(ctx)
 
                 print(f"[ExtensionManager] Activated extension '{ext.id}' successfully.")
@@ -2081,7 +2162,7 @@ def on_shortcut_triggered():
             try:
                 import urllib.parse
                 url = f"https://open-vsx.org/api/-/search?query={urllib.parse.quote(q)}&size=30"
-                req = urllib.request.Request(url, headers={"User-Agent": "DGX-Studio/1.0"})
+                req = urllib.request.Request(url, headers={"User-Agent": "POD-Studio/1.0"})
                 with urllib.request.urlopen(req, timeout=5) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
                     extensions = data.get("extensions", [])
@@ -2120,9 +2201,9 @@ def on_shortcut_triggered():
             self.openVsxInstallProgress.emit(ext_id, "downloading", f"Downloading {ext_name or ext_id}...")
             try:
                 import tempfile
-                temp_dir = tempfile.mkdtemp(prefix="dgx_vsx_")
+                temp_dir = tempfile.mkdtemp(prefix="pod_vsx_")
                 vsix_path = os.path.join(temp_dir, f"{ext_id}.vsix")
-                req = urllib.request.Request(download_url, headers={"User-Agent": "DGX-Studio/1.0"})
+                req = urllib.request.Request(download_url, headers={"User-Agent": "POD-Studio/1.0"})
                 with urllib.request.urlopen(req, timeout=30) as resp, open(vsix_path, "wb") as out_f:
                     shutil.copyfileobj(resp, out_f)
 
@@ -2153,9 +2234,13 @@ def on_shortcut_triggered():
 
             return self._extensions[extension_id]
 
-        if f"dgx.{extension_id}" in self._extensions:
+        if extension_id.startswith("dgx.") and f"pod.{extension_id[4:]}" in self._extensions:
+            return self._extensions[f"pod.{extension_id[4:]}"]
+        if extension_id.startswith("pod.") and f"dgx.{extension_id[4:]}" in self._extensions:
+            return self._extensions[f"dgx.{extension_id[4:]}"]
+        if f"pod.{extension_id}" in self._extensions:
 
-            return self._extensions[f"dgx.{extension_id}"]
+            return self._extensions[f"pod.{extension_id}"]
 
         for ext in self._extensions.values():
 
@@ -2299,7 +2384,7 @@ def on_shortcut_triggered():
 
         """
 
-        Inspects an extension folder, zip archive (.zip/.dgxext), or manifest file before installation.
+        Inspects an extension folder, zip archive (.zip/.podext/.dgxext), or manifest file before installation.
 
         Returns parsed manifest, requested permissions, descriptions, and security risk level.
 
@@ -2353,7 +2438,7 @@ def on_shortcut_triggered():
 
                 pkg_type = "folder"
 
-            elif os.path.isfile(clean) and clean.lower().endswith((".zip", ".dgxext", ".vsix")):
+            elif os.path.isfile(clean) and clean.lower().endswith((".zip", ".podext", ".dgxext", ".vsix")):
 
                 with zipfile.ZipFile(clean, 'r') as z:
 
@@ -2451,11 +2536,11 @@ def on_shortcut_triggered():
 
                 "version": manifest.get("version", "1.0.0"),
 
-                "author": manifest.get("author", manifest.get("publisher", "DGX Community")),
+                "author": manifest.get("author", manifest.get("publisher", "POD Community")),
 
-                "publisher": manifest.get("publisher", manifest.get("author", "DGX Community")),
+                "publisher": manifest.get("publisher", manifest.get("author", "POD Community")),
 
-                "description": manifest.get("description", "DGX Studio extension package."),
+                "description": manifest.get("description", "POD Studio extension package."),
 
                 "permissions": permissions,
 
@@ -2483,7 +2568,7 @@ def on_shortcut_triggered():
 
     def install_local_extension(self, source_path: str) -> bool:
 
-        """Installs an extension from a local directory, .dgxext, .zip archive, or .json manifest."""
+        """Installs an extension from a local directory, .podext, .dgxext, .zip archive, or .json manifest."""
 
         if not source_path:
 
@@ -2585,7 +2670,7 @@ def on_shortcut_triggered():
 
             # 3. Zip package (.zip / .dgxext / .vsix)
 
-            elif os.path.isfile(clean_path) and (clean_path.lower().endswith(".zip") or clean_path.lower().endswith(".dgxext") or clean_path.lower().endswith(".vsix")):
+            elif os.path.isfile(clean_path) and (clean_path.lower().endswith(".zip") or clean_path.lower().endswith(".podext") or clean_path.lower().endswith(".dgxext") or clean_path.lower().endswith(".vsix")):
 
                 with zipfile.ZipFile(clean_path, 'r') as z:
 
@@ -2623,7 +2708,7 @@ def on_shortcut_triggered():
                         manifest = json.load(f)
 
                     if is_vscode_package:
-                        # Automatically convert VS Code package.json into DGX extension.json
+                        # Automatically convert VS Code package.json into POD extension.json
                         pub = manifest.get("publisher", "vscode")
                         raw_name = manifest.get("name", "ext")
                         ext_id = manifest.get("id") or f"{pub}.{raw_name}"
@@ -2864,8 +2949,8 @@ def on_shortcut_triggered():
         Dynamically discovers and populates the marketplace catalog from extension manifests
         in built-in and user extension directories, merging them with default marketplace entries.
         """
-        global DGX_MARKETPLACE_EXTENSIONS
-        catalog = dict(DGX_MARKETPLACE_EXTENSIONS)
+        global POD_MARKETPLACE_EXTENSIONS
+        catalog = dict(POD_MARKETPLACE_EXTENSIONS)
 
         # Reuse manifests already loaded by _load_from_directory() to avoid double disk reads (MEM-005)
         cached_manifests = getattr(self, "_loaded_manifests", None)
@@ -2925,7 +3010,7 @@ def on_shortcut_triggered():
                     "name": manifest.get("displayName", manifest.get("name", item)),
                     "version": manifest.get("version", existing.get("version", "1.0.0")),
                     "description": manifest.get("description", existing.get("description", "")),
-                    "author": manifest.get("author", manifest.get("publisher", existing.get("author", "DGX Studio"))),
+                    "author": manifest.get("author", manifest.get("publisher", existing.get("author", "POD Studio"))),
                     "languages": langs or existing.get("languages", []),
                     "extensions": exts or existing.get("extensions", []),
                     "tools": tools or existing.get("tools", []),
@@ -2936,9 +3021,9 @@ def on_shortcut_triggered():
             except Exception as e:
                 print(f"[ExtensionManager] Notice building marketplace entry for {ext_id}: {e}")
 
-        DGX_MARKETPLACE_EXTENSIONS.update(catalog)
+        POD_MARKETPLACE_EXTENSIONS.update(catalog)
 
-        return DGX_MARKETPLACE_EXTENSIONS
+        return POD_MARKETPLACE_EXTENSIONS
 
 
 
@@ -2946,11 +3031,11 @@ def on_shortcut_triggered():
 
     def get_marketplace_extensions(self) -> list:
 
-        """Returns the list of DGX Studio marketplace catalog extensions."""
+        """Returns the list of POD Studio marketplace catalog extensions."""
 
         self.refresh_marketplace_catalog()
 
-        return list(DGX_MARKETPLACE_EXTENSIONS.values())
+        return list(POD_MARKETPLACE_EXTENSIONS.values())
 
 
 
@@ -3921,7 +4006,7 @@ def on_shortcut_triggered():
         if ext and ext.activated:
             self.deactivate_extension(ext_id)
 
-        mod_name = f"dgx_ext_{ext_id.replace('.', '_')}"
+        mod_name = f"pod_ext_{ext_id.replace('.', '_')}"
         if mod_name in sys.modules:
             del sys.modules[mod_name]
 
@@ -4055,7 +4140,7 @@ def on_shortcut_triggered():
         if not hasattr(self, "_prompted_missing_exts"):
             self._prompted_missing_exts = set()
 
-        for cat_id, cat_meta in DGX_MARKETPLACE_EXTENSIONS.items():
+        for cat_id, cat_meta in POD_MARKETPLACE_EXTENSIONS.items():
             cat_exts = [e.lower() for e in (cat_meta.get("extensions") or [])]
             if ext_lower in cat_exts:
                 if cat_id in self._prompted_missing_exts:
@@ -4079,7 +4164,7 @@ def on_shortcut_triggered():
         if not hasattr(self, "_prompted_workspace_recs"):
             self._prompted_workspace_recs = set()
         ext_dict = getattr(self, "_extensions", None) or getattr(self, "extensions", {}) or {}
-        for cat_id, cat_meta in DGX_MARKETPLACE_EXTENSIONS.items():
+        for cat_id, cat_meta in POD_MARKETPLACE_EXTENSIONS.items():
             markers = cat_meta.get("workspaceContains") or []
             if not markers:
                 continue
@@ -4251,7 +4336,9 @@ def on_shortcut_triggered():
                     tf.write(unsaved_text)
                     tf.close()
                     temp_buf_path = tf.name
+                    env["POD_BUFFER_FILE"] = temp_buf_path
                     env["DGX_BUFFER_FILE"] = temp_buf_path
+                    env["POD_TARGET_FILE"] = os.path.abspath(filepath)
                     env["DGX_TARGET_FILE"] = os.path.abspath(filepath)
 
                 startupinfo = None
@@ -4404,7 +4491,8 @@ def _load_marketplace_catalog() -> Dict[str, Dict[str, Any]]:
     return {}
 
 
-DGX_MARKETPLACE_EXTENSIONS: Dict[str, Dict[str, Any]] = _load_marketplace_catalog()
+POD_MARKETPLACE_EXTENSIONS: Dict[str, Dict[str, Any]] = _load_marketplace_catalog()
+DGX_MARKETPLACE_EXTENSIONS = POD_MARKETPLACE_EXTENSIONS
 
 
 
@@ -4424,6 +4512,7 @@ __all__ = [
 
     "classify_failure",
 
+    "POD_MARKETPLACE_EXTENSIONS",
     "DGX_MARKETPLACE_EXTENSIONS"
 
 ]

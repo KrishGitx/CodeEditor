@@ -176,7 +176,7 @@ Rectangle {
         anchors.rightMargin: 6
         spacing: 4
 
-        // 1. DGX Studio Branding
+        // 1. POD Studio Branding
         Text {
             text: "Pod Studio"
             color: theme ? theme.textPrimary : "#cccccc"

@@ -1,10 +1,10 @@
 {
-  "dgx.unity": {
-    "id": "dgx.unity",
+  "pod.unity": {
+    "id": "pod.unity",
     "name": "Unity Tools",
     "version": "1.0.0",
-    "description": "Unity C# IntelliSense, PackageCache & Managed XML indexing, and UnityShadow Roslyn diagnostics.",
-    "author": "DGX Studio",
+    "description": "Unity-focused C# IntelliSense and diagnostics for Unity projects.\n\nWhat it includes:\n• Unity API autocomplete using PackageCache and Managed XML docs\n• Automatically hides noisy generated folders (Library, Temp, Logs, UserSettings)\n• Roslyn compiler checks tuned for Unity scripts (.cs, .csx)\n\nHow it works:\nDetects Unity projects by looking for Assets/ and ProjectSettings/ProjectVersion.txt. It indexes Unity's assemblies and docs for faster, smarter C# completions and runs Roslyn checks on your scripts so mistakes show up directly in the editor.",
+    "author": "POD Studio",
     "languages": [
       "csharp"
     ],
@@ -34,12 +34,12 @@
     ],
     "folder": "unity"
   },
-  "dgx.python": {
-    "id": "dgx.python",
+  "pod.python": {
+    "id": "pod.python",
     "name": "Python Language Extension",
     "version": "1.0.0",
-    "description": "Python language support, interpreter configuration, and PEP 8 formatters (autopep8, black, ruff).",
-    "author": "DGX Studio",
+    "description": "Python editing, IntelliSense, and PEP 8 formatting for .py and .pyw files.\n\nWhat it includes:\n• Autocomplete, hover info, and navigation for Python code\n• Automatic PEP 8 formatting with autopep8, black, or ruff\n• Built-in fallback language server if pylsp isn't installed\n\nHow it works:\nConnects to pylsp when available (or falls back automatically to POD Studio's built-in LSPDaemon) for smart completions and checks. When formatting, it automatically picks the first installed formatter in order: autopep8, black, then ruff.",
+    "author": "POD Studio",
     "languages": [
       "python"
     ],
@@ -69,12 +69,12 @@
     ],
     "folder": "python"
   },
-  "dgx.cpp": {
-    "id": "dgx.cpp",
+  "pod.cpp": {
+    "id": "pod.cpp",
     "name": "C/C++ Language Extension",
     "version": "1.0.0",
-    "description": "C and C++ language support, compiler integrations (g++, gcc, clang), and clang-format provider.",
-    "author": "DGX Studio",
+    "description": "Code editing and formatting support for C, C++, and CUDA files (.c, .cpp, .cc, .cxx, .h, .hpp, .cu).\n\nWhat it includes:\n• Automatic formatting for C, C++, and CUDA source and header files\n• Matches your editor's configured tab width automatically\n• Guided setup for installing or locating clang-format\n\nHow it works:\nRuns clang-format whenever you format a file so spacing, braces, and indentation stay consistent. If clang-format isn't installed yet, POD Studio shows a quick install option (pip install clang-format) or lets you point directly to an existing binary on disk.",
+    "author": "POD Studio",
     "languages": [
       "c",
       "cpp",
@@ -113,12 +113,12 @@
     ],
     "folder": "cpp"
   },
-  "dgx.rust": {
-    "id": "dgx.rust",
+  "pod.rust": {
+    "id": "pod.rust",
     "name": "Rust Language Extension",
     "version": "1.0.0",
-    "description": "Rust language support, cargo runner, rustc compiler integration, and rustfmt formatter.",
-    "author": "DGX Studio",
+    "description": "Rust language support, formatting, and compiler checks for .rs files.\n\nWhat it includes:\n• Smart completions, go-to-definition, and hints via rust-analyzer\n• Code formatting with rustfmt\n• Live compiler errors and warnings from cargo check\n\nHow it works:\nConnects to rust-analyzer for code intelligence, runs rustfmt when you format a file, and runs cargo check (when a Cargo.toml is present) to display compiler errors and warnings with exact file, line, and column info.",
+    "author": "POD Studio",
     "languages": [
       "rust"
     ],
@@ -147,12 +147,12 @@
       "Cargo.toml"
     ]
   },
-  "dgx.go": {
-    "id": "dgx.go",
+  "pod.go": {
+    "id": "pod.go",
     "name": "Go Language Extension",
     "version": "1.0.0",
-    "description": "Go language support, go build/run integration, and gofmt provider.",
-    "author": "DGX Studio",
+    "description": "Language support and automatic formatting for Go files (.go).\n\nWhat it includes:\n• One-click code formatting using Go's official style rules\n• Works across standalone Go files and full Go modules\n• Built-in install instructions if Go isn't detected yet\n\nHow it works:\nCalls gofmt from your Go toolchain to clean up indentation, spacing, and alignment so every .go file follows the exact standard Go format without extra config.",
+    "author": "POD Studio",
     "languages": [
       "go"
     ],
@@ -177,12 +177,12 @@
     ],
     "folder": "go"
   },
-  "dgx.javascript": {
-    "id": "dgx.javascript",
+  "pod.javascript": {
+    "id": "pod.javascript",
     "name": "JavaScript / TypeScript Extension",
     "version": "1.0.0",
-    "description": "JavaScript & TypeScript runtimes (Node.js, npx tsx) and Prettier code formatting.",
-    "author": "DGX Studio",
+    "description": "Language support, formatting, and TypeScript error checking for web files (.js, .ts, .jsx, .tsx, .html, .css, .yaml, .md).\n\nWhat it includes:\n• IntelliSense and code navigation for JavaScript and TypeScript\n• Formatting for JS, TS, HTML, CSS, SCSS, YAML, and Markdown via Prettier\n• Live TypeScript type-checking when a tsconfig.json is detected\n\nHow it works:\nConnects to POD Studio's built-in JS/TS language server for completions, runs Prettier with your editor tab width when formatting, and runs tsc (--noEmit) on TypeScript projects to flag errors and warnings directly in your code.",
+    "author": "POD Studio",
     "languages": [
       "javascript",
       "typescript",
@@ -222,12 +222,12 @@
       "tsconfig.json"
     ]
   },
-  "dgx.json": {
-    "id": "dgx.json",
+  "pod.json": {
+    "id": "pod.json",
     "name": "JSON Language Extension",
     "version": "1.0.0",
-    "description": "JSON formatting and validation.",
-    "author": "DGX Studio",
+    "description": "Built-in formatting and validation for JSON files (.json).\n\nWhat it includes:\n• Zero-setup formatting that works immediately with no external installs\n• Syntax checking for trailing commas, missing quotes, and invalid structures\n• Clean indentation matched to your editor preferences\n\nHow it works:\nUses Python's built-in json parser right inside POD Studio to validate and pretty-print .json files instantly—great for configs, manifests, and API payloads.",
+    "author": "POD Studio",
     "languages": [
       "json"
     ],
@@ -249,12 +249,12 @@
     ],
     "folder": "json"
   },
-  "dgx.csharp": {
-    "id": "dgx.csharp",
+  "pod.csharp": {
+    "id": "pod.csharp",
     "name": "C# Language Extension",
     "version": "1.0.0",
-    "description": "C# / .NET / Unity language support and Roslyn compiler diagnostics via dotnet.",
-    "author": "DGX Studio",
+    "description": "Language support and live error checking for C# and .NET files (.cs, .csx).\n\nWhat it includes:\n• Code navigation and completions powered by the built-in C# language server\n• Live Roslyn compiler error and warning checks right inside the editor\n• Works smoothly for standard .NET apps and standalone C# scripts\n\nHow it works:\nStarts the built-in C# LSPDaemon for editor intelligence and runs Roslyn checks through your installed dotnet SDK whenever you work on .cs or .csx files, underlining errors with exact line numbers and messages.",
+    "author": "POD Studio",
     "languages": [
       "csharp",
       "cs"
@@ -281,12 +281,12 @@
     ],
     "folder": "csharp"
   },
-  "dgx.qml": {
-    "id": "dgx.qml",
+  "pod.qml": {
+    "id": "pod.qml",
     "name": "QML Language Extension",
     "version": "1.0.0",
-    "description": "Qt Quick / QML language support and qmlformat.",
-    "author": "DGX Studio",
+    "description": "Language support and formatting for Qt Quick / QML files (.qml).\n\nWhat it includes:\n• Official Qt formatting for QML layouts, bindings, and components\n• Respects your editor's configured tab width automatically\n• Ready out of the box with PySide6\n\nHow it works:\nRuns Qt's qmlformat tool (included with PySide6) on your .qml file to organize properties, spacing, and indentation according to official Qt Quick formatting conventions.",
+    "author": "POD Studio",
     "languages": [
       "qml"
     ],
@@ -311,12 +311,12 @@
     ],
     "folder": "qml"
   },
-  "dgx.gdscript": {
-    "id": "dgx.gdscript",
+  "pod.gdscript": {
+    "id": "pod.gdscript",
     "name": "GDScript / Godot Extension",
     "version": "1.0.0",
-    "description": "Godot GDScript LSP, project indexing, and scene/script support.",
-    "author": "DGX Studio",
+    "description": "Godot GDScript editing support for .gd files.\n\nWhat it includes:\n• Live autocomplete and symbol lookup for Godot APIs and project scripts\n• Real-time script diagnostics reported straight from Godot\n• Configurable LSP port (defaults to port 6005)\n\nHow it works:\nConnects over TCP (127.0.0.1:6005 by default) to the language server built into your running Godot editor. Open your project in Godot first, and POD Studio automatically syncs script intelligence as you edit.",
+    "author": "POD Studio",
     "languages": [
       "gdscript"
     ],
@@ -340,5 +340,30 @@
       "aarch64"
     ],
     "folder": "gdscript"
+  },
+  "pod.yt_music": {
+    "id": "pod.yt_music",
+    "name": "YT Music Player",
+    "version": "1.0.0",
+    "description": "Stream music directly inside POD Studio with search, recommendations, liked songs, playlists, and a spinning vinyl player.\n\nWhat it includes:\n• Search songs, browse recommendations, and import full YouTube / YouTube Music playlists\n• Liked songs and playlists saved locally on your PC\n• Smart similar-song autoplay after search tracks finish\n• Built-in vinyl player with visualizer, volume knob, and status-bar mini indicator\n\nHow playback works (YouTube + SoundCloud):\nUses the YouTube Music API (ytmusicapi) to search tracks and load song details, covers, and playlists. Audio streams through yt-dlp and ffmpeg into the built-in player. If YouTube blocks, rate-limits, or cannot stream a track, it automatically searches SoundCloud, switches playback there, and shows a \"Using SoundCloud\" notification (plus an orange indicator in the player) so your music keeps playing. After long pauses, expired stream links refresh cleanly instead of hanging.\n\nAuto-updates & settings:\nChecks automatically in the background for newer yt-dlp and ytmusicapi versions (and an optional HTTPS remote update link for this extension), or tap the refresh button in the player header anytime. You can toggle auto-update, SoundCloud fallback, check interval, or set an optional cookies.txt file in Settings → Extensions → YT Music Player.",
+    "author": "POD Studio",
+    "languages": [],
+    "extensions": [],
+    "tools": [
+      "ffmpeg"
+    ],
+    "supported_os": [
+      "windows",
+      "macos",
+      "linux"
+    ],
+    "supported_arch": [
+      "x86_64",
+      "arm64",
+      "amd64",
+      "x86",
+      "aarch64"
+    ],
+    "folder": "yt_music"
   }
 }

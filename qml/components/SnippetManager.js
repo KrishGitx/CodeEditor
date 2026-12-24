@@ -1,4 +1,4 @@
-// SnippetManager.js - Built-in Code Snippet Expansion Engine for DGX Studio
+// SnippetManager.js - Built-in Code Snippet Expansion Engine for POD Studio
 
 .pragma library
 

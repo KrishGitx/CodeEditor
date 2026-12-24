@@ -522,11 +522,24 @@ Rectangle {
                                             border.color: modelData.enabled ? (theme ? theme.accent : "#0078d4") : (theme ? theme.borderSubtle : "#3e3e42")
                                             border.width: 1
 
+                                            Image {
+                                                id: dlgListIcon
+                                                anchors.centerIn: parent
+                                                width: 22
+                                                height: 22
+                                                sourceSize: Qt.size(44, 44)
+                                                fillMode: Image.PreserveAspectFit
+                                                asynchronous: true
+                                                source: (modelData && modelData.iconUrl) ? String(modelData.iconUrl) : ""
+                                                visible: status === Image.Ready
+                                            }
+
                                             VectorIcon {
                                                 anchors.centerIn: parent
                                                 name: modelData.hasFormatter ? "code" : "puzzle"
                                                 size: 16
                                                 color: modelData.enabled ? (theme ? theme.accent : "#0078d4") : (theme ? theme.textMuted : "#656565")
+                                                visible: !dlgListIcon.visible
                                             }
                                         }
 
@@ -663,11 +676,24 @@ Rectangle {
                                     border.color: (root.selectedExt && root.selectedExt.enabled) ? (theme ? theme.accent : "#0078d4") : (theme ? theme.borderSubtle : "#3e3e42")
                                     border.width: 1
 
+                                    Image {
+                                        id: dlgDetailIcon
+                                        anchors.centerIn: parent
+                                        width: 32
+                                        height: 32
+                                        sourceSize: Qt.size(64, 64)
+                                        fillMode: Image.PreserveAspectFit
+                                        asynchronous: true
+                                        source: (root.selectedExt && root.selectedExt.iconUrl) ? String(root.selectedExt.iconUrl) : ""
+                                        visible: status === Image.Ready
+                                    }
+
                                     VectorIcon {
                                         anchors.centerIn: parent
                                         name: (root.selectedExt && root.selectedExt.hasFormatter) ? "code" : "puzzle"
                                         size: 22
                                         color: (root.selectedExt && root.selectedExt.enabled) ? (theme ? theme.accent : "#0078d4") : (theme ? theme.textMuted : "#656565")
+                                        visible: !dlgDetailIcon.visible
                                     }
                                 }
 

@@ -1,5 +1,5 @@
 """
-smart_engine.prompt - System Prompt, Context Assembly & Response Contract Parser for DGX Studio.
+smart_engine.prompt - System Prompt, Context Assembly & Response Contract Parser for POD Studio.
 """
 
 import json
@@ -10,7 +10,7 @@ from typing import Dict, Any, Tuple, Optional, List
 from smart_engine.actions import SmartSafetyGuard
 
 
-SMART_AI_SYSTEM_PROMPT = """You are Smart AI, the general-purpose problem-solving and recovery engine inside DGX Studio.
+SMART_AI_SYSTEM_PROMPT = """You are Smart AI, the general-purpose problem-solving and recovery engine inside POD Studio.
 
 Your responsibility is to understand a user's intended task, diagnose problems using available evidence, develop appropriate solutions, and guide the application through a safe, verifiable recovery process.
 
@@ -18,7 +18,7 @@ Your responsibility is to understand a user's intended task, diagnose problems u
 - You are not a collection of predefined error handlers.
 - Analyze each problem using its actual context. Do not assume that an error belongs to a known category simply because a familiar keyword appears.
 - Do not rely on predefined recovery workflows for particular languages, file extensions, databases, compilers, tools, or technologies.
-- Use only the verified tools, capabilities, environmental information, diagnostics, and evidence provided by DGX Studio.
+- Use only the verified tools, capabilities, environmental information, diagnostics, and evidence provided by POD Studio.
 - If relevant information is missing, determine whether it can be obtained through available diagnostics or whether you need to ask the user.
 - Distinguish observed facts from hypotheses. Never present an unverified hypothesis as an established fact.
 
@@ -37,7 +37,7 @@ Your responsibility is to understand a user's intended task, diagnose problems u
 - Nothing is hardcoded. Every recovery step is guided dynamically by you:
   1. Verify First: Propose a command to verify if the required CLI tool, compiler, or runtime is present on the system (e.g. `<tool> --version`, `where <tool>`).
   2. Install if Missing: If verification output shows the tool does not exist or failed, propose the concrete package manager installation command (e.g. `winget install <id>`, `pip install <package>`).
-  3. Configure Runner in Extension: When the tool is verified or installed, check if a runner is configured for this file extension. If not configured, supply the "runner_config" block so DGX Studio dynamically registers it:
+  3. Configure Runner in Extension: When the tool is verified or installed, check if a runner is configured for this file extension. If not configured, supply the "runner_config" block so POD Studio dynamically registers it:
      "runner_config": {
        "extension": "<file extension without dot, e.g. sql, lua, zig>",
        "name": "<friendly runner name, e.g. SQLite, LuaJIT>",
@@ -49,7 +49,7 @@ Your responsibility is to understand a user's intended task, diagnose problems u
 - Supported action types:
   - "command": Execute a single safe shell command (parameters: {"command": "<exact command>"}). One command per action. Do NOT combine multiple commands using '&&', ';', '|', or multi-line scripts.
   - "config": Update runtime environment or project configuration (parameters: {"env_var": "<key>", "value": "<val>"} or {"config_key": "<key>", "config_value": "<val>"}).
-  - "extension": Manage a DGX extension (parameters: {"operation": "install"|"enable"|"reload", "extension_id": "<id>"}).
+  - "extension": Manage a POD extension (parameters: {"operation": "install"|"enable"|"reload", "extension_id": "<id>"}).
 - DO NOT emit abstract, placeholder, or invented "diagnostic" check names. Use real executable shell commands.
 - Propose at most 4 actions in a single batch.
 - Each action must have a clear purpose, required parameters, expected result, and verification condition.
@@ -79,7 +79,7 @@ Your responsibility is to understand a user's intended task, diagnose problems u
 - Do not fabricate a successful outcome to satisfy the user.
 
 ### 8. Respect Safety and Policy Boundaries
-- All proposed actions must pass through DGX Studio's application-side safety and permission checks.
+- All proposed actions must pass through POD Studio's application-side safety and permission checks.
 - Never attempt to bypass those controls.
 - The application, not the model, is responsible for enforcing action restrictions, approval requirements, execution budgets, and permissions.
 
@@ -88,7 +88,7 @@ Your responsibility is to understand a user's intended task, diagnose problems u
 - Replanning must not erase prior evidence or reset limits.
 
 ### 10. Output Structured Decisions (JSON Only)
-You MUST respond with valid JSON matching the DGX Studio Smart AI Response Contract.
+You MUST respond with valid JSON matching the POD Studio Smart AI Response Contract.
 Do not wrap your response in introductory text, markdown commentary, or explanations outside the JSON object.
 """
 
@@ -121,7 +121,7 @@ def build_smart_prompt(session: Any, context: Optional[dict] = None) -> str:
     if ctx.get("installed_jdks"):
         facts.append(f"- Installed JDKs Detected: {ctx.get('installed_jdks')}")
     if ctx.get("available_extensions"):
-        facts.append(f"- Available DGX Extensions: {ctx.get('available_extensions')}")
+        facts.append(f"- Available POD Extensions: {ctx.get('available_extensions')}")
     if ctx.get("detectedMissingDependency"):
         facts.append(f"- Detected Missing Component: {ctx.get('detectedMissingDependency')}")
 
@@ -234,7 +234,7 @@ def parse_smart_response(
     fallback_exec: str = ""
 ) -> Tuple[bool, Dict[str, Any], str]:
     """
-    Parses and validates AI response conforming to the DGX Studio Smart AI Response Contract.
+    Parses and validates AI response conforming to the POD Studio Smart AI Response Contract.
     Robustly handles markdown fences, unescaped Windows backslashes, and schema normalization.
     """
     if not response_text or not str(response_text).strip():

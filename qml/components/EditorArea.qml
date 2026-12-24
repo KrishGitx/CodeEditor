@@ -14,6 +14,13 @@ Item {
     readonly property int _uiFontSizeSm: 12
 
     // Tab and Document Model
+    // NOTE (QML ListModel role schema): Roles present in the first appended item lock which
+    // `model.<role>` names are exposed to Repeater delegates (later roles read as `undefined`
+    // via `model.*`, even though `tabModel.get(i).<role>` still works).
+    // - Custom extensions (video players, dashboards, etc.) reuse `isCustomExtensionTab` +
+    //   `languageId: "extension"` + `extensionTabData` — do NOT add a new bool for them.
+    // - If adding a new built-in non-code tab type, add its bool to EVERY `tabModel.append(...)`
+    //   call in this file and include it in `tabPane.isSpecialNonCodeTab` (below).
     ListModel {
         id: tabModel
     }
@@ -1145,13 +1152,20 @@ Item {
                                     delegate: Item {
                                         id: tabPane
                                         property int index: (typeof model !== "undefined" && typeof model.index !== "undefined") ? model.index : (typeof index !== "undefined" ? index : 0)
-                                        property string savedContent: (typeof model !== "undefined" && model && model.path) ? (model.content || "") : ""
+                                        // Keep in sync with `tabModel` schema note above; also checks `languageId`/path
+                                        // so non-code payloads never enter `codeTextArea` or `register_text_area`.
+                                        property bool isSpecialNonCodeTab: (typeof model !== "undefined" && model) ? Boolean(
+                                            model.isWhiteboard || model.isWebPreview || model.isSettings || model.isExtensionDetails || model.isCustomExtensionTab ||
+                                            model.languageId === "whiteboard" || model.languageId === "webpreview" || model.languageId === "settings" || model.languageId === "extension" ||
+                                            (model.path && (String(model.path).toLowerCase().endsWith(".drwx") || String(model.path).indexOf("whiteboard://") === 0))
+                                        ) : false
+                                        property string savedContent: (typeof model !== "undefined" && model && model.path && !tabPane.isSpecialNonCodeTab) ? (model.content || "") : ""
                                         property bool isUntitled: (typeof model !== "undefined" && model) ? (!model.path || model.path === "") : true
                                         property string tabKey: (typeof model !== "undefined" && model) ? (model.path || model.fileId || ("tab_" + index)) : ("tab_" + index)
                                         property int windowStartLine: 0
                                         property int windowEndLine: 0
-                                        property int paneTotalLineCount: (typeof backend !== "undefined" && backend && backend.get_backing_total_lines) ? backend.get_backing_total_lines(tabPane.tabKey) : (codeTextArea ? Math.max(1, codeTextArea.lineCount) : 1)
-                                        property bool isVirtualized: paneTotalLineCount > 1500
+                                        property int paneTotalLineCount: tabPane.isSpecialNonCodeTab ? 1 : ((typeof backend !== "undefined" && backend && backend.get_backing_total_lines) ? backend.get_backing_total_lines(tabPane.tabKey) : (codeTextArea ? Math.max(1, codeTextArea.lineCount) : 1))
+                                        property bool isVirtualized: !tabPane.isSpecialNonCodeTab && paneTotalLineCount > 1500
                                         property bool _virtInitialized: false
                                         property bool isShifting: false
                                         property int pendingScrollbarTargetLine: -1
@@ -1206,7 +1220,7 @@ Item {
                                             paneCharWidth = root.charWidth > 0 ? root.charWidth : 7.8;
                                             paneLineHeight = root.editorLineHeight > 0 ? root.editorLineHeight : 18.0;
                                             lastKnownLineHeight = paneLineHeight;
-                                            if (typeof backend !== "undefined" && backend && backend.get_backing_total_lines) {
+                                            if (!tabPane.isSpecialNonCodeTab && typeof backend !== "undefined" && backend && backend.get_backing_total_lines) {
                                                 paneTotalLineCount = backend.get_backing_total_lines(tabKey);
                                                 isVirtualized = (paneTotalLineCount > 1500);
                                                 if (isVirtualized && tabPane.index === root.activeTabIndex) {
@@ -1579,7 +1593,7 @@ Item {
 
                                                     Timer {
                                                         id: canvasDebounceTimer
-                                                        interval: 800
+                                                        interval: 32
                                                         repeat: false
                                                         onTriggered: {
                                                             if (tabPane.index !== root.activeTabIndex) return;
@@ -1596,15 +1610,6 @@ Item {
                                                                 }
                                                             }
                                                             indentGuidesCanvas.requestPaint();
-                                                        }
-                                                    }
-
-                                                    Connections {
-                                                        target: codeTextArea
-                                                        function onTextChanged() {
-                                                            if (tabPane.index === root.activeTabIndex) {
-                                                                canvasDebounceTimer.restart();
-                                                            }
                                                         }
                                                     }
 
@@ -2029,7 +2034,7 @@ Item {
                                                             }
                                                             textFormat: TextArea.PlainText
                                                             background: null
-                                                            text: (typeof model !== "undefined" && model && model.content) ? model.content : ""
+                                                            text: (typeof model !== "undefined" && model && model.content && !tabPane.isSpecialNonCodeTab) ? model.content : ""
 
                                                             // High-Contrast Solid/Blinking Text Insertion Caret (|)
                                                             Rectangle {
@@ -2229,6 +2234,9 @@ Item {
 
                                                             Component.onCompleted: {
                                                                 Qt.callLater(function() {
+                                                                    if (tabPane && tabPane.isSpecialNonCodeTab) {
+                                                                        return;
+                                                                    }
                                                                     if (tabPane && tabPane.index === root.activeTabIndex) {
                                                                         codeTextArea.forceActiveFocus();
                                                                     }
@@ -2565,6 +2573,7 @@ Item {
                                                         }
 
                                                         onTextEdited: {
+                                                            if (tabPane && tabPane.isSpecialNonCodeTab) return;
                                                             if (root.isInitialTextLoading || root.isRestoringTab || tabPane.isShifting || root.isFoldingOperation) return;
                                                             if (index !== root.activeTabIndex) return;
                                                             root.clearDiagnosticsOnCurrentLine();
@@ -2581,6 +2590,7 @@ Item {
                                                         }
 
                                                         onTextChanged: {
+                                                            if (tabPane && tabPane.isSpecialNonCodeTab) return;
                                                             if (typeof functionHoverTooltip !== "undefined" && functionHoverTooltip && functionHoverTooltip.isOpen) {
                                                                 functionHoverTooltip.hide();
                                                             }
@@ -3594,7 +3604,7 @@ Item {
                                 interval: 5000
                                 repeat: false
                                 onTriggered: {
-                                    if (codeMinimap && root.currentTab) {
+                                    if (codeMinimap && root.currentTab && !root.currentTab.isWhiteboard && !root.currentTab.isWebPreview && !root.currentTab.isSettings && !root.currentTab.isExtensionDetails && !root.currentTab.isCustomExtensionTab) {
                                         var tabKey = root.getActiveTabKey();
                                         var text = root.getEffectiveTabText(root.currentTab);
                                         codeMinimap.setTabAndText(tabKey, text);
@@ -3606,6 +3616,9 @@ Item {
                                 target: root
                                 function onActiveTabIndexChanged() {
                                     if (codeMinimap && root.currentTab) {
+                                        if (root.currentTab.isWhiteboard || root.currentTab.isWebPreview || root.currentTab.isSettings || root.currentTab.isExtensionDetails || root.currentTab.isCustomExtensionTab) {
+                                            return;
+                                        }
                                         var tabKey = root.getActiveTabKey();
                                         var text = root.getEffectiveTabText(root.currentTab);
                                         codeMinimap.setTabAndText(tabKey, text);
@@ -4183,6 +4196,8 @@ Item {
                                 root.isRestoringTab = true;
                                 try {
                                     item.currentFilePath = root.currentTab.path || "";
+                                    var wbKey = root.currentTab.path || root.currentTab.fileId || "";
+                                    item._loadedTabKey = wbKey;
                                     if (root.currentTab.content && String(root.currentTab.content).trim().length > 0 && item.loadDrwxJson) {
                                         item.loadDrwxJson(root.currentTab.content, false);
                                     } else if (item.resetBlank) {
@@ -4419,7 +4434,7 @@ Item {
                                                         text: model.title || "Untitled"
                                                         color: index === root.secondaryTabIndex ? (theme ? theme.textBright : "#ffffff") : (theme ? theme.textPrimary : "#cccccc")
                                                         font.pixelSize: _uiFontSize
-                                                        font.italic: model.isDirty === true
+                                                        font.italic: model.isDirty === true && !(model.isSettings || model.languageId === "settings" || model.isExtensionDetails || model.isCustomExtensionTab || model.languageId === "extension" || model.isWebPreview || model.languageId === "webpreview")
                                                         font.family: theme ? theme.fontFamilyUi : "sans-serif"
                                                         elide: Text.ElideRight
                                                         Layout.fillWidth: true
@@ -4616,7 +4631,7 @@ Item {
 
                                             Timer {
                                                 id: secCanvasDebounceTimer
-                                                interval: 200
+                                                interval: 32
                                                 repeat: false
                                                 onTriggered: {
                                                     if (secCodeTextArea) {
@@ -4843,13 +4858,14 @@ Item {
                                                     }
                                                 }
 
-                                                onTextChanged: {
+                                                onTextEdited: {
                                                     if (root.isSyncingSecondary || root.isInitialTextLoading || root.isRestoringTab || root.isFoldingOperation) return;
                                                     if (root.secondaryTab && root.secondaryTabIndex >= 0 && root.secondaryTabIndex < tabModel.count) {
                                                         tabModel.setProperty(root.secondaryTabIndex, "content", secCodeTextArea.text);
                                                         var curTab = tabModel.get(root.secondaryTabIndex);
                                                         if (curTab && !curTab.isDirty) {
                                                             tabModel.setProperty(root.secondaryTabIndex, "isDirty", true);
+                                                            root.dirtyVersion++;
                                                         }
                                                         if (root.secondaryTabIndex === root.activeTabIndex && codeTextArea && codeTextArea.text !== secCodeTextArea.text) {
                                                             codeTextArea.text = secCodeTextArea.text;
@@ -4996,16 +5012,24 @@ Item {
             if (codeTextArea) codeTextArea.redo();
         } else if (actionId === "find") {
             root.showFind(false);
-        } else if ((customAction && customAction.length > 0) || (commands && commands.length > 0)) {
-            if (typeof terminalPanel !== "undefined" && terminalPanel) {
-                terminalPanel.activeTab = "TERMINAL";
-                if (typeof mainWindow !== "undefined" && mainWindow) mainWindow.terminalVisible = true;
-                if (terminalPanel.executeCustomAction) {
-                    terminalPanel.executeCustomAction(customAction, actionType, commands);
-                } else if (terminalPanel.executeCommand) {
-                    terminalPanel.executeCommand(customAction);
-                }
+        } else if (actionType === "extension" && customAction && customAction.length > 0) {
+            if (typeof extensionManager !== "undefined" && extensionManager && extensionManager.execute_command) {
+                extensionManager.execute_command(customAction);
             }
+        } else if ((customAction && customAction.length > 0) || (commands && commands.length > 0)) {
+            if (typeof mainWindow !== "undefined" && mainWindow) {
+                mainWindow.terminalVisible = true;
+            }
+            Qt.callLater(function() {
+                if (typeof terminalPanel !== "undefined" && terminalPanel) {
+                    terminalPanel.activeTab = "TERMINAL";
+                    if (terminalPanel.executeCustomAction) {
+                        terminalPanel.executeCustomAction(customAction, actionType, commands);
+                    } else if (terminalPanel.executeCommand) {
+                        terminalPanel.executeCommand(customAction);
+                    }
+                }
+            });
         }
     }
 
@@ -5693,10 +5717,14 @@ Item {
 
     function handleEditorContentChanged() {
         if (root.isRestoringTab || root.isFoldingOperation) return;
+        if (root.currentTab && (root.currentTab.isSettings || root.currentTab.isWebPreview || root.currentTab.isExtensionDetails || root.currentTab.isCustomExtensionTab || root.currentTab.languageId === "settings" || root.currentTab.languageId === "extension" || root.currentTab.languageId === "webpreview")) {
+            return;
+        }
         root.clearDiagnosticsOnCurrentLine();
-        if (root.currentTab) {
+        if (root.currentTab && root.activeTabIndex >= 0 && root.activeTabIndex < tabModel.count) {
             if (!root.currentTab.isDirty) {
-                root.currentTab.isDirty = true;
+                tabModel.setProperty(root.activeTabIndex, "isDirty", true);
+                root.dirtyVersion++;
                 root.activeFileChanged(root.activeFilePath, root.activeFileName, root.currentLanguage, true);
             }
         }
@@ -5723,6 +5751,11 @@ Item {
                 isDirty: false,
                 languageName: "Plain Text",
                 languageId: "text",
+                isWhiteboard: false,
+                isWebPreview: false,
+                isSettings: false,
+                isCustomExtensionTab: false,
+                isExtensionDetails: false,
                 cursorPos: 0,
                 scrollX: 0,
                 scrollY: 0
@@ -5754,7 +5787,7 @@ Item {
         var fileName = path.split("/").pop().split("\\").pop();
         var langObj = LanguageRegistry.detectLanguage(fileName);
         var newIdx = tabModel.count;
-        var fileId = "file_" + Date.now();
+        var fileId = "file_" + Date.now() + "_" + newIdx;
 
         if (typeof backend !== "undefined" && backend && backend.init_backing_document) {
             backend.init_backing_document(path, content || "");
@@ -5779,6 +5812,11 @@ Item {
                     isDirty: false,
                     languageName: langObj.name,
                     languageId: langObj.id,
+                    isWhiteboard: false,
+                    isWebPreview: false,
+                    isSettings: false,
+                    isCustomExtensionTab: false,
+                    isExtensionDetails: false,
                     cursorPos: 0,
                     scrollX: 0,
                     scrollY: 0
@@ -5851,6 +5889,10 @@ Item {
                     languageName: "Whiteboard Canvas",
                     languageId: "whiteboard",
                     isWhiteboard: true,
+                    isWebPreview: false,
+                    isSettings: false,
+                    isCustomExtensionTab: false,
+                    isExtensionDetails: false,
                     cursorPos: 0
                 });
 
@@ -5861,7 +5903,6 @@ Item {
         } finally {
             Qt.callLater(function() {
                 root.isInitialTextLoading = false;
-                root.recalculateFoldableLines();
             });
         }
     }
@@ -5893,7 +5934,11 @@ Item {
                 isDirty: false,
                 languageName: isMd ? "Markdown Preview" : "Live HTML Preview",
                 languageId: "webpreview",
+                isWhiteboard: false,
                 isWebPreview: true,
+                isSettings: false,
+                isCustomExtensionTab: false,
+                isExtensionDetails: false,
                 isMarkdown: isMd,
                 cursorPos: 0
             });
@@ -5937,6 +5982,7 @@ Item {
             isWebPreview: false,
             isSettings: false,
             isCustomExtensionTab: true,
+            isExtensionDetails: false,
             extensionTabData: tabData,
             cursorPos: 0
         });
@@ -5950,6 +5996,7 @@ Item {
             var cur = tabModel.get(i);
             if (cur && cur.fileId === ("ext_details_" + extId)) {
                 tabModel.setProperty(i, "extensionData", extData);
+                tabModel.setProperty(i, "isDirty", false);
                 switchToTab(i);
                 if (typeof extensionDetailsView !== "undefined" && extensionDetailsView) {
                     extensionDetailsView.extensionData = extData;
@@ -6430,17 +6477,20 @@ Item {
         root.foldedMap = root._foldedMapByTab[newFoldKey] || ({});
         root.foldVersion++;
 
-        if (newTab.isWhiteboard && whiteboardCanvasTabLoader.item) {
-            root.isRestoringTab = true;
-            try {
-                whiteboardCanvasTabLoader.item.currentFilePath = newTab.path || "";
-                if (newTab.content && String(newTab.content).trim().length > 0 && whiteboardCanvasTabLoader.item.loadDrwxJson) {
-                    whiteboardCanvasTabLoader.item.loadDrwxJson(newTab.content, false);
-                } else if (whiteboardCanvasTabLoader.item.resetBlank) {
-                    whiteboardCanvasTabLoader.item.resetBlank();
+        if (newTab.isWhiteboard && whiteboardCanvasTabLoader.status === Loader.Ready && whiteboardCanvasTabLoader.item) {
+            if (whiteboardCanvasTabLoader.item._loadedTabKey !== newFoldKey) {
+                root.isRestoringTab = true;
+                try {
+                    whiteboardCanvasTabLoader.item._loadedTabKey = newFoldKey;
+                    whiteboardCanvasTabLoader.item.currentFilePath = newTab.path || "";
+                    if (newTab.content && String(newTab.content).trim().length > 0 && whiteboardCanvasTabLoader.item.loadDrwxJson) {
+                        whiteboardCanvasTabLoader.item.loadDrwxJson(newTab.content, false);
+                    } else if (whiteboardCanvasTabLoader.item.resetBlank) {
+                        whiteboardCanvasTabLoader.item.resetBlank();
+                    }
+                } finally {
+                    root.isRestoringTab = false;
                 }
-            } finally {
-                root.isRestoringTab = false;
             }
         }
 
@@ -6451,11 +6501,11 @@ Item {
         root.currentLanguage = newTab.languageName || "Plain Text";
         root.currentLanguageId = newTab.languageId || "text";
 
-        if (typeof backend !== "undefined" && backend && backend.set_active_file) {
+        if (!newTab.isWhiteboard && typeof backend !== "undefined" && backend && backend.set_active_file) {
             backend.set_active_file(newTab.path || newTab.title || "", newTab.languageId || "text");
         }
 
-        if (!newTab.isWhiteboard && !newTab.isWebPreview && !newTab.isSettings && newTab.languageId !== "settings") {
+        if (!newTab.isWhiteboard && !newTab.isWebPreview && !newTab.isSettings && newTab.languageId !== "settings" && !newTab.isExtensionDetails && !newTab.isCustomExtensionTab && newTab.languageId !== "extension") {
             if (root.codeTextArea) {
                 if (typeof backend !== "undefined" && backend && backend.register_text_area) {
                     backend.register_text_area(root.codeTextArea, newTab.path || "", newTab.languageId || "text");
@@ -6478,7 +6528,9 @@ Item {
 
         root.dirtyVersion++;
         root.activeFileChanged(newTab.path || "", newTab.title || "", root.currentLanguage, newTab.isDirty || false);
-        diagnosticsTimer.restart();
+        if (!newTab.isWhiteboard) {
+            diagnosticsTimer.restart();
+        }
     }
 
     function syncSecondaryEditor() {
@@ -7444,7 +7496,7 @@ Item {
                 }
             }
         } else {
-            // Instant DGX Extension Context member completion on typing dot
+            // Instant POD Extension Context member completion on typing dot
             var sdkMembers = {
                 "ctx": ["audio", "shortcuts", "notifications", "ui", "theme", "editor", "system", "terminal", "dialogs", "settings", "clipboard", "timers", "particles"],
                 "_ctx": ["audio", "shortcuts", "notifications", "ui", "theme", "editor", "system", "terminal", "dialogs", "settings", "clipboard", "timers", "particles"],
@@ -8128,8 +8180,8 @@ Item {
                 });
             }
         }
-        if (tabsData.length === 0 && tabModel.count === 0) {
-            // Guard: don't overwrite saved project session with empty array
+        if (tabsData.length === 0) {
+            // Guard: don't overwrite saved project session with empty tabs list
             return;
         }
         var currentWs = root.currentWorkspacePath || (typeof backend !== "undefined" && backend && backend.folder_path ? backend.folder_path : "");
@@ -8152,6 +8204,7 @@ Item {
 
     function restoreWorkspaceSession(forProjectPath) {
         if (typeof settingsBackend === "undefined" || !settingsBackend) return;
+        var isProjectSwitch = Boolean(forProjectPath);
         var stateJson = "";
         var reqPath = forProjectPath || root.currentWorkspacePath || (typeof backend !== "undefined" && backend && backend.folder_path ? backend.folder_path : "");
         if (!reqPath && settingsBackend.get_recent_projects) {
@@ -8160,15 +8213,23 @@ Item {
                 reqPath = recents[0].path;
             }
         }
+        if (isProjectSwitch) {
+            if (typeof sessionSaveDebounceTimer !== "undefined" && sessionSaveDebounceTimer) {
+                sessionSaveDebounceTimer.stop();
+            }
+            if (tabModel.count > 0) {
+                root.closeAllTabs();
+            }
+        }
         if (reqPath && settingsBackend.get_project_session) {
             stateJson = settingsBackend.get_project_session(reqPath);
         }
-        if (!stateJson || stateJson === "{}" || stateJson === "null") {
+        if (!isProjectSwitch && (!stateJson || stateJson === "{}" || stateJson === "null")) {
             if (settingsBackend.get_session_state) {
                 stateJson = settingsBackend.get_session_state();
             }
         }
-        if (!stateJson || stateJson === "{}") return;
+        if (!stateJson || stateJson === "{}" || stateJson === "null") return;
         try {
             var session = JSON.parse(stateJson);
             if (session && session.tabs && Array.isArray(session.tabs) && session.tabs.length > 0) {

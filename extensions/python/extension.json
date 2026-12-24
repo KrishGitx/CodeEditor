@@ -1,10 +1,10 @@
 {
-  "id": "dgx.python",
+  "id": "pod.python",
   "name": "Python Language Extension",
   "main": "main.py",
   "version": "1.0.0",
-  "description": "Python language support and PEP 8 formatter for DGX Studio",
-  "author": "DGX Studio",
+  "description": "Python editing, IntelliSense, and PEP 8 formatting for .py and .pyw files.\n\nWhat it includes:\n• Autocomplete, hover info, and navigation for Python code\n• Automatic PEP 8 formatting with autopep8, black, or ruff\n• Built-in fallback language server if pylsp isn't installed\n\nHow it works:\nConnects to pylsp when available (or falls back automatically to POD Studio's built-in LSPDaemon) for smart completions and checks. When formatting, it automatically picks the first installed formatter in order: autopep8, black, then ruff.",
+  "author": "POD Studio",
   "languages": [
     "python"
   ],
@@ -39,5 +39,5 @@
       "instructions": "Install autopep8 or black via pip in your active Python environment."
     }
   },
-  "icon": "sparkles"
+  "icon": "icon.svg"
 }

@@ -2,8 +2,9 @@
   "id": "user.volume_controls",
   "name": "Volume Controller",
   "version": "1.0.0",
-  "author": "DGX",
-  "description": "Controls system audio volume using mouse wheel or shortcuts.",
+  "author": "POD",
+  "description": "Quickly control POD Music Player volume with your mouse wheel or keyboard shortcut.\n\nWhat it includes:\n• Smooth 5% volume steps directly from mouse scrolling\n• Instant volume readout notification via Ctrl+Alt+C\n• Works natively alongside the built-in YT Music Player extension\n\nHow it works:\nListens for scroll events inside the editor window to nudge POD Music Player volume up or down without leaving your code. Press Ctrl+Alt+C anytime to see your current volume percentage.",
+  "icon": "icon.svg",
   "main": "main.py",
   "categories": ["Tools", "Productivity"]
 }

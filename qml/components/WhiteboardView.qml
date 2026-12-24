@@ -15,6 +15,7 @@ Rectangle {
     property real strokeWidth: 2.5
     property real textFontSize: 16
     property bool selectedNodeIsText: false
+    property string _loadedTabKey: ""
 
     function adjustActiveSize(delta) {
         if (root.activeTool === "text" || root.selectedNodeIsText) {
@@ -135,7 +136,7 @@ Rectangle {
             });
         }
         return JSON.stringify({
-            format: "dgx-drwx",
+            format: "pod-drwx",
             version: 1,
             panX: root.panX,
             panY: root.panY,
@@ -160,9 +161,12 @@ Rectangle {
             root.freehandPaths = d.freehandPaths || [];
             root.connections = d.connections || [];
             root.currentPathPoints = [];
-            root.panX = (d.panX !== undefined) ? d.panX : 0.0;
-            root.panY = (d.panY !== undefined) ? d.panY : 0.0;
-            root.zoomScale = (d.zoomScale !== undefined) ? d.zoomScale : 1.0;
+            var px = Number(d.panX);
+            var py = Number(d.panY);
+            var zs = Number(d.zoomScale);
+            root.panX = isFinite(px) ? px : 0.0;
+            root.panY = isFinite(py) ? py : 0.0;
+            root.zoomScale = (isFinite(zs) && zs > 0) ? Math.max(0.3, Math.min(3.0, zs)) : 1.0;
             root.strokeWidth = (d.strokeWidth !== undefined) ? d.strokeWidth : 2.5;
             if (d.activeColor) root.activeColor = d.activeColor;
             nodeModel.clear();
@@ -406,13 +410,13 @@ Rectangle {
         clip: true
         function requestPaint() {}
 
-        readonly property real rawStep: 24 * root.zoomScale
-        readonly property real step: Math.max(18, rawStep)
+        readonly property real rawStep: 24 * (isFinite(root.zoomScale) ? root.zoomScale : 1.0)
+        readonly property real step: Math.max(18, Math.min(128, rawStep))
         readonly property real offsetX: ((root.panX % step) + step) % step
         readonly property real offsetY: ((root.panY % step) + step) % step
-        readonly property real dotRadius: Math.max(0.8, 1.2 * Math.min(1.5, root.zoomScale))
+        readonly property real dotRadius: Math.max(0.8, 1.2 * Math.min(1.5, isFinite(root.zoomScale) ? root.zoomScale : 1.0))
         readonly property string dotColor: (theme ? theme.borderSubtle : "#282828").toString().replace("#", "%23")
-        readonly property int tilePx: Math.max(18, Math.round(step))
+        readonly property int tilePx: Math.max(18, Math.min(128, Math.round(step)))
         readonly property string tileSvg: "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='" + tilePx + "' height='" + tilePx + "' viewBox='0 0 " + tilePx + " " + tilePx + "'><circle cx='" + (dotRadius + 0.5).toFixed(2) + "' cy='" + (dotRadius + 0.5).toFixed(2) + "' r='" + dotRadius.toFixed(2) + "' fill='" + dotColor + "'/></svg>"
 
         Image {
@@ -427,25 +431,13 @@ Rectangle {
         }
     }
 
-    // 2. Freehand Drawing & Connections Layer (QtQuick.Shapes vector geometry — zero Canvas leak: WB-001)
-    Item {
+    // 2. Freehand Drawing & Connections Layer (Single fixed-size Canvas — zero Shape.GeometryRenderer hang & zero resize leak)
+    Canvas {
         id: drawCanvas
         anchors.fill: parent
         z: 2
-        clip: true
-
-        property var renderedConnections: []
-        property var _shapeMap: ({})
-        property int _nextSid: 1
-
-        function _toQPoints(pts) {
-            var out = [];
-            if (!pts) return out;
-            for (var i = 0; i < pts.length; i++) {
-                out.push(Qt.point(pts[i].x, pts[i].y));
-            }
-            return out;
-        }
+        renderTarget: Canvas.Image
+        renderStrategy: Canvas.Cooperative
 
         function _edgePoint(box, targetX, targetY) {
             var cx = box.nodeX + box.nodeW * 0.5;
@@ -461,47 +453,50 @@ Rectangle {
             return { x: cx + dx * t, y: cy + dy * t };
         }
 
-        function _clearAllShapes() {
-            var sm = drawCanvas._shapeMap;
-            for (var k in sm) {
-                if (sm[k]) sm[k].destroy();
-            }
-            drawCanvas._shapeMap = ({});
+        Connections {
+            target: root
+            function onPanXChanged() { drawCanvas.requestPaint(); activeStrokeCanvas.requestPaint(); }
+            function onPanYChanged() { drawCanvas.requestPaint(); activeStrokeCanvas.requestPaint(); }
+            function onZoomScaleChanged() { drawCanvas.requestPaint(); activeStrokeCanvas.requestPaint(); }
         }
 
-        function _rebuildGeometry() {
-            // Incremental diff by path _sid: O(1) per added/erased/undone stroke (no O(N^2) rebuild)
+        onPaint: {
+            if (width <= 0 || height <= 0) return;
+            var ctx = getContext("2d");
+            ctx.reset();
+            ctx.clearRect(0, 0, width, height);
+
+            ctx.save();
+            ctx.translate(root.panX, root.panY);
+            ctx.scale(root.zoomScale, root.zoomScale);
+            ctx.lineCap = "round";
+            ctx.lineJoin = "round";
+
             var fp = root.freehandPaths || [];
-            var sm = drawCanvas._shapeMap;
-            var alive = {};
             for (var i = 0; i < fp.length; i++) {
                 var p = fp[i];
                 if (!p || !p.points || p.points.length < 2) continue;
-                if (!p._sid) {
-                    p._sid = "s_" + (drawCanvas._nextSid++);
-                }
-                var sid = p._sid;
-                alive[sid] = true;
-                if (!sm[sid]) {
-                    if (!p._qpoints || p._qpoints.length !== p.points.length) {
-                        p._qpoints = _toQPoints(p.points);
+                var pts = p.points;
+                ctx.beginPath();
+                ctx.strokeStyle = "" + (p.color || "#0078d4");
+                ctx.lineWidth = p.width || 2.5;
+                var lastX = pts[0].x;
+                var lastY = pts[0].y;
+                ctx.moveTo(lastX, lastY);
+                var step = pts.length > 40 ? Math.ceil(pts.length / 40) : 1;
+                for (var j = 1; j < pts.length - 1; j += step) {
+                    var px = pts[j].x;
+                    var py = pts[j].y;
+                    if ((px - lastX) * (px - lastX) + (py - lastY) * (py - lastY) >= 4.0) {
+                        ctx.lineTo(px, py);
+                        lastX = px;
+                        lastY = py;
                     }
-                    var item = strokeShapeComp.createObject(strokeLayer, {
-                        sColor: "" + (p.color || "#0078d4"),
-                        sWidth: p.width || 2.5,
-                        sPts: p._qpoints
-                    });
-                    if (item) sm[sid] = item;
                 }
-            }
-            for (var oldSid in sm) {
-                if (!alive[oldSid]) {
-                    if (sm[oldSid]) sm[oldSid].destroy();
-                    delete sm[oldSid];
-                }
+                ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
+                ctx.stroke();
             }
 
-            var connsOut = [];
             var conns = root.connections || [];
             if (conns.length > 0 && nodeModel.count > 0) {
                 var nodeMap = {};
@@ -509,6 +504,7 @@ Rectangle {
                     var nd = nodeModel.get(ni);
                     if (nd && nd.nodeId) nodeMap[nd.nodeId] = nd;
                 }
+                ctx.lineWidth = 2.2;
                 for (var ci = 0; ci < conns.length; ci++) {
                     var conn = conns[ci];
                     var src = nodeMap[conn.fromId];
@@ -516,110 +512,49 @@ Rectangle {
                     if (!src || !dst) continue;
                     var p1 = _edgePoint(src, dst.nodeX + dst.nodeW * 0.5, dst.nodeY + dst.nodeH * 0.5);
                     var p2 = _edgePoint(dst, src.nodeX + src.nodeW * 0.5, src.nodeY + src.nodeH * 0.5);
-                    connsOut.push({
-                        x1: p1.x, y1: p1.y,
-                        x2: p2.x, y2: p2.y,
-                        color: "" + (conn.color || "#38bdf8")
-                    });
+                    ctx.beginPath();
+                    ctx.strokeStyle = "" + (conn.color || "#38bdf8");
+                    ctx.moveTo(p1.x, p1.y);
+                    ctx.lineTo(p2.x, p2.y);
+                    ctx.stroke();
                 }
             }
-            drawCanvas.renderedConnections = connsOut;
-        }
 
-        function requestPaint() {
-            drawCanvas._rebuildGeometry();
-        }
-
-        Component.onDestruction: drawCanvas._clearAllShapes()
-
-        Component {
-            id: strokeShapeComp
-            Shape {
-                id: sRoot
-                property color sColor: "#0078d4"
-                property real sWidth: 2.5
-                property var sPts: []
-                preferredRendererType: Shape.GeometryRenderer
-                ShapePath {
-                    fillColor: "transparent"
-                    strokeColor: sRoot.sColor
-                    strokeWidth: sRoot.sWidth
-                    capStyle: ShapePath.RoundCap
-                    joinStyle: ShapePath.RoundJoin
-                    PathPolyline { path: sRoot.sPts }
-                }
-            }
-        }
-
-        Item {
-            id: drawWorld
-            x: root.panX
-            y: root.panY
-            scale: root.zoomScale
-            transformOrigin: Item.TopLeft
-
-            Item {
-                id: strokeLayer
-            }
-
-            Repeater {
-                model: drawCanvas.renderedConnections
-                delegate: Shape {
-                    preferredRendererType: Shape.GeometryRenderer
-                    ShapePath {
-                        fillColor: "transparent"
-                        strokeColor: modelData.color
-                        strokeWidth: 2.2
-                        capStyle: ShapePath.RoundCap
-                        startX: modelData.x1
-                        startY: modelData.y1
-                        PathLine { x: modelData.x2; y: modelData.y2 }
-                    }
-                }
-            }
+            ctx.restore();
         }
     }
 
-    // 2b. Lightweight Active Stroke Overlay (QtQuick.Shapes — O(1) pan/zoom & zero leak)
-    Item {
+    // 2b. Lightweight Active Stroke Overlay (Single fixed-size Canvas)
+    Canvas {
         id: activeStrokeCanvas
         anchors.fill: parent
         z: 3
-        clip: true
+        renderTarget: Canvas.Image
+        renderStrategy: Canvas.Cooperative
 
-        property var activeQPoints: []
+        onPaint: {
+            if (width <= 0 || height <= 0) return;
+            var ctx = getContext("2d");
+            ctx.reset();
+            ctx.clearRect(0, 0, width, height);
 
-        function requestPaint() {
             var pts = root.currentPathPoints;
-            if (!pts || pts.length < 2) {
-                activeStrokeCanvas.activeQPoints = [];
-                return;
-            }
-            var qpts = [];
-            for (var k = 0; k < pts.length; k++) {
-                qpts.push(Qt.point(pts[k].x, pts[k].y));
-            }
-            activeStrokeCanvas.activeQPoints = qpts;
-        }
+            if (!pts || pts.length < 2) return;
 
-        Item {
-            x: root.panX
-            y: root.panY
-            scale: root.zoomScale
-            transformOrigin: Item.TopLeft
-
-            Shape {
-                visible: activeStrokeCanvas.activeQPoints.length >= 2
-                preferredRendererType: Shape.GeometryRenderer
-                ShapePath {
-                    fillColor: "transparent"
-                    strokeColor: "" + root.activeColor
-                    strokeWidth: root.strokeWidth
-                    capStyle: ShapePath.RoundCap
-                    joinStyle: ShapePath.RoundJoin
-                    PathPolyline { path: activeStrokeCanvas.activeQPoints }
-                }
+            ctx.save();
+            ctx.translate(root.panX, root.panY);
+            ctx.scale(root.zoomScale, root.zoomScale);
+            ctx.lineCap = "round";
+            ctx.lineJoin = "round";
+            ctx.strokeStyle = "" + root.activeColor;
+            ctx.lineWidth = root.strokeWidth;
+            ctx.beginPath();
+            ctx.moveTo(pts[0].x, pts[0].y);
+            for (var k = 1; k < pts.length; k++) {
+                ctx.lineTo(pts[k].x, pts[k].y);
             }
+            ctx.stroke();
+            ctx.restore();
         }
     }
 
@@ -1632,7 +1567,7 @@ Rectangle {
         id: saveDrwxDialog
         title: "Save Whiteboard Drawing (.drwx)"
         fileMode: FileDialog.SaveFile
-        nameFilters: ["DGX Drawing (*.drwx)"]
+        nameFilters: ["POD Drawing (*.drwx)"]
         currentFolder: StandardPaths.writableLocation(StandardPaths.DocumentsLocation)
         onAccepted: {
             var p = selectedFile.toString().replace(/^file:\/\/\//, "");

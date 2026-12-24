@@ -2,4 +2,4 @@
 name = "PySide QtQuick Project"
 
 [tool.pyside6-project]
-files = ["main.py", "qml/main.qml", "Icons/", "MusicPlayer.py", "qml/components/", "qml/ai/"]
+files = ["main.py", "qml/main.qml", "Icons/", "MusicPlayer.py", "extensions/yt_music/", "qml/components/", "qml/ai/"]

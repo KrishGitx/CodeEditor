@@ -1,0 +1,24 @@
+{
+  "id": "pod.yt_music",
+  "name": "YT Music Player",
+  "displayName": "YT Music Player",
+  "version": "1.0.0",
+  "author": "POD Studio",
+  "publisher": "POD Studio",
+  "description": "Stream music directly inside POD Studio with search, recommendations, liked songs, playlists, and a spinning vinyl player.\n\nWhat it includes:\n• Search songs, browse recommendations, and import full YouTube / YouTube Music playlists\n• Liked songs and playlists saved locally on your PC\n• Smart similar-song autoplay after search tracks finish\n• Built-in vinyl player with visualizer, volume knob, and status-bar mini indicator\n\nHow playback works (YouTube + SoundCloud):\nUses the YouTube Music API (ytmusicapi) to search tracks and load song details, covers, and playlists. Audio streams through yt-dlp and ffmpeg into the built-in player. If YouTube blocks, rate-limits, or cannot stream a track, it automatically searches SoundCloud, switches playback there, and shows a \"Using SoundCloud\" notification (plus an orange indicator in the player) so your music keeps playing. After long pauses, expired stream links refresh cleanly instead of hanging.\n\nAuto-updates & settings:\nChecks automatically in the background for newer yt-dlp and ytmusicapi versions (and an optional HTTPS remote update link for this extension), or tap the refresh button in the player header anytime. You can toggle auto-update, SoundCloud fallback, check interval, or set an optional cookies.txt file in Settings → Extensions → YT Music Player.",
+  "main": "main.py",
+  "icon": "icon.svg",
+  "categories": ["Media", "Music", "Tools"],
+  "permissions": ["network", "process"],
+  "activationEvents": ["*"],
+  "defaultEnabled": true,
+  "contributes": {
+    "commands": [
+      {
+        "command": "ytMusic.checkUpdates",
+        "title": "Check for Updates",
+        "category": "YT Music"
+      }
+    ]
+  }
+}

@@ -1,5 +1,5 @@
 """
-CustomApi.py - Playwright-powered ChatGPT API Bridge for DGX Studio AI Assistant
+CustomApi.py - Playwright-powered ChatGPT API Bridge for POD Studio AI Assistant
 Uses a single dedicated background thread to guarantee Playwright thread affinity across all turns.
 """
 
@@ -60,7 +60,6 @@ class ChatGPTClient:
                     "--no-first-run",
                     "--no-default-browser-check",
                     "--disable-features=TranslateUI",
-                    "--blink-settings=imagesEnabled=false",
                 ]
                 ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"
                 if not browser:
@@ -83,9 +82,9 @@ class ChatGPTClient:
                 if not page or page.is_closed():
                     page = context.new_page()
 
-                    # Block images, fonts, and media to cut page load time and memory usage
+                    # Block heavy fonts and media to cut page load time while allowing image uploads/previews
                     def _route_filter(route):
-                        if route.request.resource_type in ("image", "media", "font", "imageset"):
+                        if route.request.resource_type in ("media", "font"):
                             route.abort()
                         else:
                             route.continue_()
@@ -230,6 +229,7 @@ class ChatGPTClient:
 
                 elif action == "ask":
                     prompt = args.get("prompt", "")
+                    image_paths = [p for p in (args.get("image_paths") or []) if p and os.path.isfile(p)]
                     chunk_callback = args.get("chunk_callback", None)
                     task_cancel = args.get("cancel_event", None)
 
@@ -278,22 +278,111 @@ class ChatGPTClient:
                             except Exception:
                                 raise click_err
 
-                        try:
-                            textbox.fill(prompt)
-                        except Exception:
-                            try:
-                                textbox.evaluate('(el, text) => { el.innerText = text; el.dispatchEvent(new Event("input", { bubbles: true })); }', prompt)
-                            except Exception:
-                                textbox.type(prompt)
-                        time.sleep(0.1)
-                        textbox.press("Enter")
+                        # Attach images if provided (via hidden/visible file input)
+                        if image_paths:
+                            file_input = None
+                            file_selectors = [
+                                'input[type="file"][accept*="image"]',
+                                'form input[type="file"]',
+                                'input[type="file"]',
+                            ]
+                            for fsel in file_selectors:
+                                try:
+                                    loc = page.locator(fsel).first
+                                    if loc.count() > 0:
+                                        file_input = loc
+                                        break
+                                except Exception:
+                                    continue
 
-                        try:
-                            send_btn = page.locator('button[data-testid="send-button"], button[aria-label="Send prompt"], button[data-testid="fruitjuice-send-button"]').first
-                            if send_btn.count() > 0 and send_btn.is_enabled():
-                                send_btn.click()
-                        except Exception:
-                            pass
+                            if file_input is None:
+                                attach_selectors = [
+                                    'button[data-testid="composer-plus-btn"]',
+                                    'button[aria-label*="Add files" i]',
+                                    'button[aria-label*="Attach" i]',
+                                    'button[aria-label*="Upload" i]',
+                                ]
+                                for asel in attach_selectors:
+                                    try:
+                                        abtn = page.locator(asel).first
+                                        if abtn.count() > 0 and abtn.is_visible():
+                                            abtn.click(timeout=2000)
+                                            time.sleep(0.3)
+                                            break
+                                    except Exception:
+                                        continue
+                                for fsel in file_selectors:
+                                    try:
+                                        loc = page.locator(fsel).first
+                                        if loc.count() > 0:
+                                            file_input = loc
+                                            break
+                                    except Exception:
+                                        continue
+
+                            if file_input is None:
+                                raise RuntimeError("Could not find ChatGPT image upload input.")
+
+                            file_input.set_input_files(image_paths)
+                            # Dismiss any open attach menu if still visible
+                            try:
+                                page.keyboard.press("Escape")
+                            except Exception:
+                                pass
+                            # Wait for upload to finish (send button enabled or upload spinner gone)
+                            time.sleep(0.4)
+                            for _ in range(60):
+                                if self._cancel_event.is_set() or (task_cancel and task_cancel.is_set()):
+                                    raise RuntimeError("AI request cancelled.")
+                                try:
+                                    send_check = page.locator('button[data-testid="send-button"], button[aria-label="Send prompt"], button[data-testid="fruitjuice-send-button"]').first
+                                    spinners = page.locator('[role="progressbar"], .animate-spin').count()
+                                    if send_check.count() > 0 and send_check.is_enabled() and spinners == 0:
+                                        break
+                                except Exception:
+                                    pass
+                                if self._cancel_event.wait(0.25):
+                                    raise RuntimeError("AI request cancelled.")
+                            try:
+                                textbox.click(timeout=2000)
+                            except Exception:
+                                pass
+
+                        if prompt:
+                            try:
+                                textbox.fill(prompt)
+                            except Exception:
+                                try:
+                                    textbox.evaluate('(el, text) => { el.innerText = text; el.dispatchEvent(new Event("input", { bubbles: true })); }', prompt)
+                                except Exception:
+                                    textbox.type(prompt)
+                        time.sleep(0.15)
+
+                        # Submit: prefer Send button for image uploads (Enter on an empty box can be ignored)
+                        submitted = False
+                        send_sel = 'button[data-testid="send-button"], button[aria-label="Send prompt"], button[data-testid="fruitjuice-send-button"]'
+                        if image_paths and not prompt:
+                            for _ in range(20):
+                                try:
+                                    sb = page.locator(send_sel).first
+                                    if sb.count() > 0 and sb.is_visible() and sb.is_enabled():
+                                        sb.click(timeout=2000)
+                                        submitted = True
+                                        break
+                                except Exception:
+                                    pass
+                                if self._cancel_event.wait(0.2):
+                                    raise RuntimeError("AI request cancelled.")
+
+                        if not submitted:
+                            textbox.press("Enter")
+                            time.sleep(0.15)
+                            try:
+                                send_btn = page.locator(send_sel).first
+                                if send_btn.count() > 0 and send_btn.is_enabled():
+                                    send_btn.click(timeout=2000)
+                            except Exception:
+                                pass
 
                         # Stream response
                         stable_cycles = 0
@@ -396,6 +485,16 @@ class ChatGPTClient:
                     try:
                         result_holder["response"] = _execute_ask_once()
                     except Exception as first_err:
+                        # Do not reload/retry if the request was cancelled or if an image response is already generating
+                        already_cancelled = self._cancel_event.is_set() or (task_cancel and task_cancel.is_set())
+                        if already_cancelled:
+                            raise
+                        try:
+                            stop_vis = page and not page.is_closed() and page.locator('button[data-testid="stop-button"], button[aria-label="Stop generating"]').count() > 0
+                        except Exception:
+                            stop_vis = False
+                        if image_paths and stop_vis:
+                            raise
                         print(f"[CustomApi] First attempt notice ({first_err}), recovering & retrying...")
                         try:
                             if page and not page.is_closed():
@@ -446,12 +545,17 @@ class ChatGPTClient:
             return result_holder.get("success", True)
         return True
 
-    def ask(self, prompt, chunk_callback=None, cancel_event=None):
+    def ask(self, prompt, chunk_callback=None, cancel_event=None, image_paths=None):
         result_holder = {}
         done_event = threading.Event()
         self._task_queue.put((
             "ask",
-            {"prompt": prompt, "chunk_callback": chunk_callback, "cancel_event": cancel_event},
+            {
+                "prompt": prompt,
+                "chunk_callback": chunk_callback,
+                "cancel_event": cancel_event,
+                "image_paths": list(image_paths) if image_paths else [],
+            },
             result_holder,
             done_event
         ))

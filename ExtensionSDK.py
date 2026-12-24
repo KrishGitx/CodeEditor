@@ -1,5 +1,5 @@
 """
-ExtensionSDK.py - Pure-Python Extension SDK for DGX Studio
+ExtensionSDK.py - Pure-Python Extension SDK for POD Studio
 Provides a comprehensive, declarative UI and capability framework allowing extension authors
 to build custom floating widgets, popups, editor tabs, multimedia audio/video players,
 interactive canvas drawings, custom settings, and keyboard shortcuts in 100% pure Python.
@@ -17,7 +17,7 @@ import platform
 from typing import Dict, List, Optional, Any, Callable, Tuple, Union
 
 # Global registry of active SDK instances
-_active_contexts: Dict[str, 'DGXExtensionContext'] = {}
+_active_contexts: Dict[str, 'PODExtensionContext'] = {}
 
 
 class UIComponent:
@@ -28,7 +28,7 @@ class UIComponent:
         self.props: Dict[str, Any] = kwargs
         self._events: Dict[str, Callable] = {}
         self._parent: Optional['UIComponent'] = None
-        self._context: Optional['DGXExtensionContext'] = None
+        self._context: Optional['PODExtensionContext'] = None
 
     def set_prop(self, key: str, value: Any) -> 'UIComponent':
         self.props[key] = value
@@ -579,7 +579,7 @@ class CanvasContext:
 
 class FloatingWidget:
     """A floating, draggable widget overlay sitting on top of the editor."""
-    def __init__(self, widget_id: str, context: 'DGXExtensionContext', x: int = 700, y: int = 350,
+    def __init__(self, widget_id: str, context: 'PODExtensionContext', x: int = 700, y: int = 350,
                  width: int = 140, height: int = 140, draggable: bool = True, keep_on_top: bool = True):
         self.id = widget_id
         self._context = context
@@ -661,7 +661,7 @@ class FloatingWidget:
 
 class Popup:
     """A custom styled modal popup or floating dialog."""
-    def __init__(self, popup_id: str, context: 'DGXExtensionContext', title: str = "Dialog",
+    def __init__(self, popup_id: str, context: 'PODExtensionContext', title: str = "Dialog",
                  width: int = 460, height: int = 320, modal: bool = True, closable: bool = True,
                  style: Optional[Dict[str, Any]] = None):
         self.id = popup_id
@@ -706,7 +706,7 @@ class Popup:
 
 class Tab:
     """A custom workspace tab inside the editor area."""
-    def __init__(self, tab_id: str, context: 'DGXExtensionContext', title: str = "Custom Tab",
+    def __init__(self, tab_id: str, context: 'PODExtensionContext', title: str = "Custom Tab",
                  icon: str = "sparkles", closable: bool = True):
         self.id = tab_id
         self._context = context
@@ -748,7 +748,7 @@ class Tab:
 
 class AudioEngine:
     """Audio playback engine for sound effects, streams, and chimes."""
-    def __init__(self, context: 'DGXExtensionContext'):
+    def __init__(self, context: 'PODExtensionContext'):
         self._ctx = context
 
     def play_sound(self, source: str, volume: float = 1.0):
@@ -769,27 +769,27 @@ class AudioEngine:
         self._ctx._manager.play_tone(frequency, duration_ms)
 
     def set_music_volume(self, volume: float):
-        """Set DGX Music Player volume (0.0 to 1.0, or 0 to 100)."""
+        """Set POD Music Player volume (0.0 to 1.0, or 0 to 100)."""
         self._ctx._manager.set_music_volume(volume)
 
     def get_music_volume(self) -> float:
-        """Get current DGX Music Player volume (0.0 to 1.0)."""
+        """Get current POD Music Player volume (0.0 to 1.0)."""
         return self._ctx._manager.get_music_volume()
 
     def volume_up(self, step: float = 0.05):
-        """Increase DGX Music Player volume by step."""
+        """Increase POD Music Player volume by step."""
         cur = self.get_music_volume()
         self.set_music_volume(min(1.0, cur + step))
 
     def volume_down(self, step: float = 0.05):
-        """Decrease DGX Music Player volume by step."""
+        """Decrease POD Music Player volume by step."""
         cur = self.get_music_volume()
         self.set_music_volume(max(0.0, cur - step))
 
 
 class ParticleEngine:
     """Particle effects emitter for editor overlays (confetti, snow, stars, bubbles, hearts)."""
-    def __init__(self, context: 'DGXExtensionContext'):
+    def __init__(self, context: 'PODExtensionContext'):
         self._ctx = context
 
     def emit(self, particle_type: str = "confetti", origin: Optional[Dict[str, int]] = None,
@@ -800,7 +800,7 @@ class ParticleEngine:
 
 class SettingsEngine:
     """Manages extension settings injected into the IDE's Preferences dialog."""
-    def __init__(self, context: 'DGXExtensionContext'):
+    def __init__(self, context: 'PODExtensionContext'):
         self._ctx = context
         self._callbacks: Dict[str, Callable] = {}
 
@@ -861,7 +861,7 @@ class KeyboardEngine:
                 elif dy < 0:
                     ctx.audio.set_music_volume(max(0, ctx.audio.get_music_volume() - 5))
     """
-    def __init__(self, context: 'DGXExtensionContext'):
+    def __init__(self, context: 'PODExtensionContext'):
         self._ctx = context
 
     def is_pressed(self, key_name: str) -> bool:
@@ -917,7 +917,7 @@ class KeyboardEngine:
 
 class ShortcutEngine:
     """Manages keyboard shortcut bindings."""
-    def __init__(self, context: 'DGXExtensionContext'):
+    def __init__(self, context: 'PODExtensionContext'):
         self._ctx = context
 
     def register(self, key: str, callback: Callable, description: str = ""):
@@ -929,7 +929,7 @@ class MouseEngine:
     """Provides mouse input and scroll/wheel event hooks for extensions.
     
     Example:
-        def activate(ctx: DGXExtensionContext):
+        def activate(ctx: PODExtensionContext):
             ctx.mouse.on_scroll(on_scroll)
             
         def on_scroll(x, y, dx, dy):
@@ -938,7 +938,7 @@ class MouseEngine:
             elif dy < 0:
                 print("Scrolled DOWN")
     """
-    def __init__(self, context: 'DGXExtensionContext'):
+    def __init__(self, context: 'PODExtensionContext'):
         self._ctx = context
         self._scroll_callbacks: List[Tuple[Callable, int]] = []
         self._click_callbacks: List[Callable] = []
@@ -1029,7 +1029,7 @@ class MouseEngine:
 
 class DialogEngine:
     """Native OS file and prompt dialogs."""
-    def __init__(self, context: 'DGXExtensionContext'):
+    def __init__(self, context: 'PODExtensionContext'):
         self._ctx = context
 
     def open_file_dialog(self, title: str = "Open File", filters: Optional[List[str]] = None) -> str:
@@ -1047,7 +1047,7 @@ class DialogEngine:
 
 class ClipboardEngine:
     """System clipboard interactions."""
-    def __init__(self, context: 'DGXExtensionContext'):
+    def __init__(self, context: 'PODExtensionContext'):
         self._ctx = context
 
     def get_text(self) -> str:
@@ -1059,7 +1059,7 @@ class ClipboardEngine:
 
 class NotificationEngine:
     """Desktop & IDE toast notifications."""
-    def __init__(self, context: 'DGXExtensionContext'):
+    def __init__(self, context: 'PODExtensionContext'):
         self._ctx = context
 
     def show(self, title: str, message: str, icon: str = "sparkles", sound: Optional[str] = None,
@@ -1068,8 +1068,8 @@ class NotificationEngine:
 
 
 class TerminalEngine:
-    """Provides direct access to the DGX IDE Terminal panel."""
-    def __init__(self, context: 'DGXExtensionContext'):
+    """Provides direct access to the POD IDE Terminal panel."""
+    def __init__(self, context: 'PODExtensionContext'):
         self._ctx = context
 
     def send(self, command: str) -> bool:
@@ -1100,7 +1100,7 @@ class TerminalEngine:
 
 class SystemEngine:
     """Shell execution and subprocess supervisor."""
-    def __init__(self, context: 'DGXExtensionContext'):
+    def __init__(self, context: 'PODExtensionContext'):
         self._ctx = context
 
     def run_command_async(self, command: Union[str, List[str]], cwd: Optional[str] = None, callback: Optional[Callable] = None):
@@ -1121,7 +1121,7 @@ class SystemEngine:
 
 class TimerEngine:
     """Asynchronous timers and delayed calls."""
-    def __init__(self, context: 'DGXExtensionContext'):
+    def __init__(self, context: 'PODExtensionContext'):
         self._ctx = context
         self._timers: Dict[int, Any] = {}
         self._lock = threading.Lock()
@@ -1200,7 +1200,7 @@ class TimerEngine:
 
 class EditorBridge:
     """Inspection and modification of open editor documents."""
-    def __init__(self, context: 'DGXExtensionContext'):
+    def __init__(self, context: 'PODExtensionContext'):
         self._ctx = context
 
     def get_text(self) -> str:
@@ -1224,7 +1224,7 @@ class EditorBridge:
 
 class ThemeBridge:
     """Access to IDE design tokens and colors."""
-    def __init__(self, context: 'DGXExtensionContext'):
+    def __init__(self, context: 'PODExtensionContext'):
         self._ctx = context
 
     def get_color(self, token: str) -> str:
@@ -1240,7 +1240,7 @@ class ThemeBridge:
 
 class UIEngine:
     """Main UI builder facade exposed as api.ui."""
-    def __init__(self, context: 'DGXExtensionContext'):
+    def __init__(self, context: 'PODExtensionContext'):
         self._ctx = context
 
         # Expose primitives directly on api.ui
@@ -1302,7 +1302,7 @@ class UIEngine:
 # MASTER EXTENSION CONTEXT (api)
 # ==============================================================================
 
-class DGXExtensionContext:
+class PODExtensionContext:
     """The master API context passed to module.activate(api)."""
     def __init__(self, extension_id: str, manager: Any):
         self.extension_id = extension_id
@@ -1383,3 +1383,7 @@ timers = None
 editor = None
 theme = None
 
+
+
+# Backward-compatible alias for legacy extensions
+DGXExtensionContext = PODExtensionContext

@@ -1,12 +1,12 @@
-# DGX Studio Extension Developer Guide
+# POD Studio Extension Developer Guide
 
-DGX Studio features a modular, manifest-driven extension system that allows developers to extend editor capabilities without modifying the core codebase.
+POD Studio features a modular, manifest-driven extension system that allows developers to extend editor capabilities without modifying the core codebase.
 
 ---
 
 ## 1. Extension Structure
 
-A standard DGX Studio extension resides in a folder or `.dgxext` / `.zip` archive containing:
+A standard POD Studio extension resides in a folder or `.podext` / `.zip` archive containing:
 
 ```
 my-extension/
@@ -28,7 +28,7 @@ The manifest specifies extension metadata, requested permissions, activation con
   "displayName": "My Awesome Extension",
   "version": "1.0.0",
   "publisher": "AuthorName",
-  "description": "Adds custom language tooling and runners to DGX Studio.",
+  "description": "Adds custom language tooling and runners to POD Studio.",
   "main": "main.py",
   "permissions": [
     "editor",
@@ -90,7 +90,7 @@ The manifest specifies extension metadata, requested permissions, activation con
 
 ## 3. Permission Model
 
-DGX Studio enforces a clear permission boundary. Available permissions:
+POD Studio enforces a clear permission boundary. Available permissions:
 - `workspace`: Read and write files inside the workspace directory.
 - `terminal`: Execute commands in terminal sessions.
 - `process`: Spawn background helper processes.
@@ -104,7 +104,7 @@ Before installing third-party extensions, users are shown an inspection dialog d
 
 ## 4. Extension API Reference (`main.py`)
 
-When an extension defines `"main": "main.py"`, DGX Studio loads the module and invokes `activate(api)`:
+When an extension defines `"main": "main.py"`, POD Studio loads the module and invokes `activate(api)`:
 
 ```python
 def activate(api):
@@ -138,4 +138,4 @@ def deactivate():
 
 1. Open **Extensions** panel (`Ctrl+Shift+X` or App Header Menu `File -> Extensions`).
 2. Click **Install from Folder...** to test an unpacked development extension.
-3. Or package your extension into a `.dgxext` / `.zip` archive and choose **Install from File...**.
+3. Or package your extension into a `.podext` / `.zip` archive and choose **Install from File...**.

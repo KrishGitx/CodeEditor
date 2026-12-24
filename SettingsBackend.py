@@ -1,5 +1,5 @@
 """
-SettingsBackend.py - Persistent User Preferences Manager for DGX Studio
+SettingsBackend.py - Persistent User Preferences Manager for POD Studio
 Automatically saves and restores settings (theme, volume, editor config, shortcuts, layout) to JSON.
 """
 
@@ -12,7 +12,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Signal, Slot, QTimer, QCoreApplication, QThread
 from HighlighterEngine import DEFAULT_THEME as _DEFAULT_THEME
 
-APP_NAME       = "DGX Studio"
+APP_NAME       = "POD Studio"
 APP_CONFIG_DIR = ".pod_studio"   # kept as-is to avoid breaking existing installs
 
 _DEFAULT_EXPLORER_WIDTH    = 260
@@ -375,19 +375,17 @@ class SettingsBackend(QObject):
     def save_project_session(self, project_path: str, session_json: str):
         if not project_path or not session_json:
             return
-
-        def _write():
-            try:
-                norm_key = os.path.normpath(project_path).lower()
-                data = json.loads(session_json)
-                ws_file = self._workspace_session_path(norm_key)
-                payload = json.dumps({"workspace": norm_key, "session": data}, indent=2)
-                with self._session_io_lock:
-                    self._atomic_write_text(ws_file, payload)
-            except Exception as e:
-                print(f"[SettingsBackend] Error saving project session: {e}")
-
-        threading.Thread(target=_write, daemon=True).start()
+        try:
+            norm_key = os.path.normpath(project_path).lower()
+            data = json.loads(session_json)
+            if not isinstance(data, dict) or not data.get("tabs"):
+                return
+            ws_file = self._workspace_session_path(norm_key)
+            payload = json.dumps({"workspace": norm_key, "session": data}, indent=2)
+            with self._session_io_lock:
+                self._atomic_write_text(ws_file, payload)
+        except Exception as e:
+            print(f"[SettingsBackend] Error saving project session: {e}")
 
     @Slot(str, result=str)
     def get_project_session(self, project_path: str) -> str:

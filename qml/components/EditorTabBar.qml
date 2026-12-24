@@ -131,7 +131,8 @@ Rectangle {
                     width: Math.min(190, Math.max(90, tabTitleText.implicitWidth + 46))
                     color: index === root.activeIndex ? (theme ? theme.bgEditor : "#1e1e1e") : (tabMa.containsMouse ? (theme ? theme.bgSurface : "#252526") : (theme ? theme.bgHeader : "#181818"))
 
-                    readonly property bool isDirty: model.isDirty === true
+                    readonly property bool isNonSavableTab: Boolean(model.isSettings || model.languageId === "settings" || model.isExtensionDetails || model.isCustomExtensionTab || model.languageId === "extension" || model.isWebPreview || model.languageId === "webpreview")
+                    readonly property bool isDirty: !isNonSavableTab && model.isDirty === true
                     readonly property bool isHovered: tabMa.containsMouse || closeTabMa.containsMouse
 
                     // Right tab divider line with rounded ends
@@ -323,6 +324,99 @@ Rectangle {
         }
     }
 
+    // Left Overflow Shadow Drop-Off (indicates more tabs scrolled off to the left)
+    Item {
+        id: leftOverflowFade
+        anchors.left: tabScrollView.left
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 1
+        width: 38
+        z: 10
+        opacity: tabScrollView.contentX > 1 ? 1.0 : 0.0
+        visible: opacity > 0.01
+
+        Behavior on opacity {
+            NumberAnimation { duration: 120; easing.type: Easing.OutQuad }
+        }
+
+        // Smooth edge fade into header color
+        Rectangle {
+            anchors.fill: parent
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0.0; color: Qt.rgba(root.color.r, root.color.g, root.color.b, 1.0) }
+                GradientStop { position: 0.42; color: Qt.rgba(root.color.r, root.color.g, root.color.b, 0.78) }
+                GradientStop { position: 1.0; color: Qt.rgba(root.color.r, root.color.g, root.color.b, 0.0) }
+            }
+        }
+
+        // Subtle recessed drop-shadow edge
+        Rectangle {
+            anchors.left: parent.left
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: 12
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, 0.34) }
+                GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.0) }
+            }
+        }
+    }
+
+    // Right Overflow Shadow Drop-Off (indicates more tabs off to the right)
+    Item {
+        id: rightOverflowFade
+        anchors.right: tabScrollView.right
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 1
+        width: 42
+        z: 10
+        opacity: (tabScrollView.contentWidth - tabScrollView.width - tabScrollView.contentX) > 1 ? 1.0 : 0.0
+        visible: opacity > 0.01
+
+        Behavior on opacity {
+            NumberAnimation { duration: 120; easing.type: Easing.OutQuad }
+        }
+
+        // Smooth edge fade into header color
+        Rectangle {
+            anchors.fill: parent
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0.0; color: Qt.rgba(root.color.r, root.color.g, root.color.b, 0.0) }
+                GradientStop { position: 0.56; color: Qt.rgba(root.color.r, root.color.g, root.color.b, 0.80) }
+                GradientStop { position: 1.0; color: Qt.rgba(root.color.r, root.color.g, root.color.b, 1.0) }
+            }
+        }
+
+        // Subtle cast shadow separating scrolling tabs from fixed action buttons
+        Rectangle {
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: 12
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, 0.0) }
+                GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.38) }
+            }
+        }
+
+        // Hairline edge cue next to action buttons while overflowing right
+        Rectangle {
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            anchors.topMargin: 5
+            anchors.bottomMargin: 5
+            width: 1
+            color: theme ? theme.borderSubtle : "#303030"
+        }
+    }
+
     // Action Buttons Row (New Tab + Split Editor)
     Row {
         id: actionsRow
@@ -412,10 +506,61 @@ Rectangle {
         property bool targetIsDirty: false
 
         background: Rectangle {
-            color: (typeof theme !== "undefined" && theme && theme.bgSurface) ? theme.bgSurface : "#252526"
-            border.color: (typeof theme !== "undefined" && theme && theme.borderNormal) ? theme.borderNormal : "#454545"
+            id: tabContextMenuBg
+            readonly property color baseColor: (typeof theme !== "undefined" && theme && theme.bgPopup)
+                ? theme.bgPopup
+                : ((typeof theme !== "undefined" && theme && theme.bgSurface) ? theme.bgSurface : "#14161a")
+            color: Qt.rgba(baseColor.r, baseColor.g, baseColor.b, 0.35)
+            border.color: (typeof theme !== "undefined" && theme && theme.borderNormal)
+                ? Qt.rgba(theme.borderNormal.r, theme.borderNormal.g, theme.borderNormal.b, 0.45)
+                : Qt.rgba(1, 1, 1, 0.16)
             border.width: 1
-            radius: 4
+            radius: 6
+            clip: true
+
+            // 4-edge inner shadow / vignette
+            Rectangle {
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                height: 22
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, 0.12) }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+            }
+            Rectangle {
+                anchors.bottom: parent.bottom
+                anchors.left: parent.left
+                anchors.right: parent.right
+                height: 22
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: "transparent" }
+                    GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.16) }
+                }
+            }
+            Rectangle {
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.left: parent.left
+                width: 22
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, 0.14) }
+                    GradientStop { position: 1.0; color: "transparent" }
+                }
+            }
+            Rectangle {
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.right: parent.right
+                width: 22
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0.0; color: "transparent" }
+                    GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.14) }
+                }
+            }
         }
 
         function openAt(targetX, targetY, idx, path, title, isDirty) {

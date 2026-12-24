@@ -508,7 +508,7 @@ Rectangle {
                         MouseArea {
                             id: rowMa
                             anchors.fill: parent
-                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                            acceptedButtons: Qt.LeftButton
                             hoverEnabled: !itemRow.isInlineEditing
                             enabled: !itemRow.isInlineEditing
                             cursorShape: root.isDragging ? (root.isDropTargetValid ? Qt.DragMoveCursor : Qt.ForbiddenCursor) : Qt.PointingHandCursor
@@ -570,14 +570,10 @@ Rectangle {
                                 if (dragInitiated) return;
                                 root.selectedFilePath = model.fullPath;
                                 fileListView.forceActiveFocus();
-                                if (mouse.button === Qt.RightButton) {
-                                    contextMenuPopup.openAt(mouse.x, mouse.y, model.fullPath, model.name, model.type, model.parentFullPath, itemRow);
+                                if (itemRow.isFolder) {
+                                    root.toggleFolder(model.fullPath);
                                 } else {
-                                    if (itemRow.isFolder) {
-                                        root.toggleFolder(model.fullPath);
-                                    } else {
-                                        root.fileClicked(model.fullPath);
-                                    }
+                                    root.fileClicked(model.fullPath);
                                 }
                             }
 
@@ -638,14 +634,25 @@ Rectangle {
                 }
             }
 
-            // Right click on empty background
+            // Right click anywhere in explorer tree (item row or empty workspace background)
             MouseArea {
+                id: explorerRightClickMa
                 anchors.fill: parent
-                z: -2
+                z: 10
                 acceptedButtons: Qt.RightButton
                 onClicked: function(mouse) {
-                    root.selectedFilePath = "";
-                    contextMenuPopup.openAt(mouse.x, mouse.y, root.workspacePath, root.workspaceName, "Folder", root.workspacePath, null);
+                    if (!root.workspacePath) return;
+                    fileListView.forceActiveFocus();
+                    var listPos = explorerRightClickMa.mapToItem(fileListView, mouse.x, mouse.y);
+                    var idx = fileListView.indexAt(listPos.x, listPos.y + fileListView.contentY);
+                    if (idx >= 0 && idx < fileTreeModel.count) {
+                        var item = fileTreeModel.get(idx);
+                        root.selectedFilePath = item.fullPath;
+                        contextMenuPopup.openAt(mouse.x, mouse.y, item.fullPath, item.name, item.type, item.parentFullPath, explorerRightClickMa);
+                    } else {
+                        root.selectedFilePath = "";
+                        contextMenuPopup.openAt(mouse.x, mouse.y, root.workspacePath, root.workspaceName, "Folder", root.workspacePath, explorerRightClickMa);
+                    }
                 }
             }
 
@@ -738,18 +745,19 @@ Rectangle {
     // =========================================================================
     Popup {
         id: contextMenuPopup
-        width: 190
-        padding: 4
+        parent: Overlay.overlay
+        width: 200
+        padding: (theme && theme.currentTheme === "glass") ? 6 : 4
         modal: false
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         enter: Transition {
             NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
-            NumberAnimation { property: "scale"; from: 0.95; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
+            NumberAnimation { property: "scale"; from: 0.96; to: 1.0; duration: 75; easing.type: Easing.OutQuad }
         }
         exit: Transition {
             NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 60; easing.type: Easing.InQuad }
-            NumberAnimation { property: "scale"; from: 1.0; to: 0.96; duration: 60; easing.type: Easing.InQuad }
+            NumberAnimation { property: "scale"; from: 1.0; to: 0.97; duration: 60; easing.type: Easing.InQuad }
         }
 
         property string targetPath: ""
@@ -757,12 +765,29 @@ Rectangle {
         property string targetType: "File"
         property string targetParentPath: ""
         property var targetItem: null
+        readonly property bool isGlass: typeof theme !== "undefined" && theme && theme.currentTheme === "glass"
+        readonly property int itemRadius: isGlass ? 5 : 2
+        readonly property bool isWorkspaceRoot: targetPath !== "" && root.workspacePath !== "" &&
+            targetPath.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase() === root.workspacePath.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()
 
         background: Rectangle {
-            color: (theme && theme.bgPopup && theme.bgPopup !== "#130F15" && theme.bgPopup !== "#000000") ? theme.bgPopup : "#221e25"
-            border.color: "#4a4a52"
+            color: (typeof theme !== "undefined" && theme && theme.bgPopup) ? theme.bgPopup : "#221e25"
+            border.color: (typeof theme !== "undefined" && theme)
+                ? (contextMenuPopup.isGlass ? theme.borderSubtle : theme.borderNormal)
+                : "#4a4a52"
             border.width: 1
-            radius: 4
+            radius: contextMenuPopup.isGlass ? 8 : ((typeof theme !== "undefined" && theme) ? theme.radiusMd : 4)
+            clip: true
+
+            // Subtle frosted grain overlay for Glass theme (matches TopMenuPopover)
+            Image {
+                anchors.fill: parent
+                source: Qt.resolvedUrl("../noise.png")
+                fillMode: Image.Tile
+                opacity: contextMenuPopup.isGlass ? 0.05 : 0.0
+                visible: opacity > 0
+                enabled: false
+            }
         }
 
         function openAt(mouseX, mouseY, fPath, fName, fType, fParent, itemObj) {
@@ -772,9 +797,11 @@ Rectangle {
             targetParentPath = fParent || root.workspacePath;
             targetItem = itemObj;
 
-            var globalPos = itemObj ? itemObj.mapToItem(root, mouseX, mouseY) : { x: mouseX, y: mouseY };
-            contextMenuPopup.x = Math.max(4, Math.min(root.width - contextMenuPopup.width - 6, globalPos.x));
-            contextMenuPopup.y = Math.max(4, Math.min(root.height - 280, globalPos.y));
+            var host = contextMenuPopup.parent || root;
+            var globalPos = itemObj ? itemObj.mapToItem(host, mouseX, mouseY) : { x: mouseX, y: mouseY };
+            var estHeight = Math.max(contextMenuPopup.implicitHeight, 260);
+            contextMenuPopup.x = Math.max(6, Math.min(host.width - contextMenuPopup.width - 6, globalPos.x));
+            contextMenuPopup.y = Math.max(6, Math.min(host.height - estHeight - 6, globalPos.y));
             contextMenuPopup.open();
         }
 
@@ -785,7 +812,8 @@ Rectangle {
             Rectangle {
                 Layout.fillWidth: true
                 height: 24
-                radius: 2
+                radius: contextMenuPopup.itemRadius
+                visible: !contextMenuPopup.isWorkspaceRoot
                 color: openMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent"
                 RowLayout {
                     anchors.fill: parent
@@ -795,6 +823,7 @@ Rectangle {
                         text: "Open"
                         color: theme ? theme.textPrimary : "#cccccc"
                         font.pixelSize: 12
+                        font.family: theme ? theme.fontFamilyUi : "Segoe UI"
                         Layout.fillWidth: true
                     }
                 }
@@ -819,7 +848,7 @@ Rectangle {
                 visible: true
                 Layout.fillWidth: true
                 height: 24
-                radius: 2
+                radius: contextMenuPopup.itemRadius
                 color: newFMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent"
                 RowLayout {
                     anchors.fill: parent
@@ -829,6 +858,7 @@ Rectangle {
                         text: "New File"
                         color: theme ? theme.textPrimary : "#cccccc"
                         font.pixelSize: 12
+                        font.family: theme ? theme.fontFamilyUi : "Segoe UI"
                         Layout.fillWidth: true
                     }
                 }
@@ -852,7 +882,7 @@ Rectangle {
                 visible: contextMenuPopup.targetType === "Folder"
                 Layout.fillWidth: true
                 height: 24
-                radius: 2
+                radius: contextMenuPopup.itemRadius
                 color: newFldMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent"
                 RowLayout {
                     anchors.fill: parent
@@ -862,6 +892,7 @@ Rectangle {
                         text: "New Folder"
                         color: theme ? theme.textPrimary : "#cccccc"
                         font.pixelSize: 12
+                        font.family: theme ? theme.fontFamilyUi : "Segoe UI"
                         Layout.fillWidth: true
                     }
                 }
@@ -881,7 +912,7 @@ Rectangle {
             Rectangle {
                 Layout.fillWidth: true
                 height: 1
-                color: theme ? theme.borderNormal : "#3c3c3c"
+                color: theme ? theme.borderSubtle : "#3c3c3c"
                 Layout.topMargin: 2
                 Layout.bottomMargin: 2
             }
@@ -890,7 +921,8 @@ Rectangle {
             Rectangle {
                 Layout.fillWidth: true
                 height: 24
-                radius: 2
+                radius: contextMenuPopup.itemRadius
+                visible: !contextMenuPopup.isWorkspaceRoot
                 color: renMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent"
                 RowLayout {
                     anchors.fill: parent
@@ -900,12 +932,14 @@ Rectangle {
                         text: "Rename"
                         color: theme ? theme.textPrimary : "#cccccc"
                         font.pixelSize: 12
+                        font.family: theme ? theme.fontFamilyUi : "Segoe UI"
                         Layout.fillWidth: true
                     }
                     Text {
                         text: "F2"
                         color: theme ? theme.textMuted : "#656565"
                         font.pixelSize: 11
+                        font.family: theme ? theme.fontFamilyUi : "Segoe UI"
                     }
                 }
                 MouseArea {
@@ -924,7 +958,8 @@ Rectangle {
             Rectangle {
                 Layout.fillWidth: true
                 height: 24
-                radius: 2
+                radius: contextMenuPopup.itemRadius
+                visible: !contextMenuPopup.isWorkspaceRoot
                 color: copyMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent"
                 RowLayout {
                     anchors.fill: parent
@@ -934,12 +969,14 @@ Rectangle {
                         text: "Copy"
                         color: theme ? theme.textPrimary : "#cccccc"
                         font.pixelSize: 12
+                        font.family: theme ? theme.fontFamilyUi : "Segoe UI"
                         Layout.fillWidth: true
                     }
                     Text {
                         text: "Ctrl+C"
                         color: theme ? theme.textMuted : "#656565"
                         font.pixelSize: 11
+                        font.family: theme ? theme.fontFamilyUi : "Segoe UI"
                     }
                 }
                 MouseArea {
@@ -961,7 +998,8 @@ Rectangle {
             Rectangle {
                 Layout.fillWidth: true
                 height: 24
-                radius: 2
+                radius: contextMenuPopup.itemRadius
+                visible: !contextMenuPopup.isWorkspaceRoot
                 color: cutMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent"
                 RowLayout {
                     anchors.fill: parent
@@ -971,12 +1009,14 @@ Rectangle {
                         text: "Cut"
                         color: theme ? theme.textPrimary : "#cccccc"
                         font.pixelSize: 12
+                        font.family: theme ? theme.fontFamilyUi : "Segoe UI"
                         Layout.fillWidth: true
                     }
                     Text {
                         text: "Ctrl+X"
                         color: theme ? theme.textMuted : "#656565"
                         font.pixelSize: 11
+                        font.family: theme ? theme.fontFamilyUi : "Segoe UI"
                     }
                 }
                 MouseArea {
@@ -1000,7 +1040,7 @@ Rectangle {
             Rectangle {
                 Layout.fillWidth: true
                 height: 24
-                radius: 2
+                radius: contextMenuPopup.itemRadius
                 color: pasteMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent"
                 RowLayout {
                     anchors.fill: parent
@@ -1010,12 +1050,14 @@ Rectangle {
                         text: "Paste"
                         color: theme ? theme.textPrimary : "#cccccc"
                         font.pixelSize: 12
+                        font.family: theme ? theme.fontFamilyUi : "Segoe UI"
                         Layout.fillWidth: true
                     }
                     Text {
                         text: "Ctrl+V"
                         color: theme ? theme.textMuted : "#656565"
                         font.pixelSize: 11
+                        font.family: theme ? theme.fontFamilyUi : "Segoe UI"
                     }
                 }
                 MouseArea {
@@ -1040,7 +1082,7 @@ Rectangle {
                 visible: contextMenuPopup.targetType !== "Folder"
                 Layout.fillWidth: true
                 height: 24
-                radius: 2
+                radius: contextMenuPopup.itemRadius
                 color: dupMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent"
                 RowLayout {
                     anchors.fill: parent
@@ -1050,6 +1092,7 @@ Rectangle {
                         text: "Duplicate"
                         color: theme ? theme.textPrimary : "#cccccc"
                         font.pixelSize: 12
+                        font.family: theme ? theme.fontFamilyUi : "Segoe UI"
                         Layout.fillWidth: true
                     }
                 }
@@ -1072,7 +1115,7 @@ Rectangle {
             Rectangle {
                 Layout.fillWidth: true
                 height: 1
-                color: theme ? theme.borderNormal : "#3c3c3c"
+                color: theme ? theme.borderSubtle : "#3c3c3c"
                 Layout.topMargin: 2
                 Layout.bottomMargin: 2
             }
@@ -1081,7 +1124,7 @@ Rectangle {
             Rectangle {
                 Layout.fillWidth: true
                 height: 24
-                radius: 2
+                radius: contextMenuPopup.itemRadius
                 color: cpPathMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent"
                 RowLayout {
                     anchors.fill: parent
@@ -1091,6 +1134,7 @@ Rectangle {
                         text: "Copy Path"
                         color: theme ? theme.textPrimary : "#cccccc"
                         font.pixelSize: 12
+                        font.family: theme ? theme.fontFamilyUi : "Segoe UI"
                         Layout.fillWidth: true
                     }
                 }
@@ -1112,7 +1156,7 @@ Rectangle {
             Rectangle {
                 Layout.fillWidth: true
                 height: 24
-                radius: 2
+                radius: contextMenuPopup.itemRadius
                 color: revMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent"
                 RowLayout {
                     anchors.fill: parent
@@ -1122,6 +1166,7 @@ Rectangle {
                         text: "Reveal in File Explorer"
                         color: theme ? theme.textPrimary : "#cccccc"
                         font.pixelSize: 12
+                        font.family: theme ? theme.fontFamilyUi : "Segoe UI"
                         Layout.fillWidth: true
                     }
                 }
@@ -1143,7 +1188,8 @@ Rectangle {
             Rectangle {
                 Layout.fillWidth: true
                 height: 24
-                radius: 2
+                radius: contextMenuPopup.itemRadius
+                visible: !contextMenuPopup.isWorkspaceRoot
                 color: delMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent"
                 RowLayout {
                     anchors.fill: parent
@@ -1153,12 +1199,14 @@ Rectangle {
                         text: "Delete"
                         color: theme ? theme.error : "#f14c4c"
                         font.pixelSize: 12
+                        font.family: theme ? theme.fontFamilyUi : "Segoe UI"
                         Layout.fillWidth: true
                     }
                     Text {
                         text: "Del"
                         color: theme ? theme.textMuted : "#656565"
                         font.pixelSize: 11
+                        font.family: theme ? theme.fontFamilyUi : "Segoe UI"
                     }
                 }
                 MouseArea {
@@ -1999,7 +2047,7 @@ Rectangle {
         if (ext === "png" || ext === "jpg" || ext === "jpeg" || ext === "gif" || ext === "webp" || ext === "ico" || ext === "bmp") return { icon: "file-image", color: "#ec4899" };
         if (ext === "mp3" || ext === "wav" || ext === "ogg" || ext === "flac" || ext === "m4a") return { icon: "file-audio", color: "#d946ef" };
         if (ext === "exe" || ext === "bat" || ext === "cmd" || ext === "ps1" || ext === "sh" || ext === "bin") return { icon: "file-binary", color: "#4ade80" };
-        if (ext === "zip" || ext === "tar" || ext === "gz" || ext === "7z" || ext === "rar" || ext === "dgxext" || ext === "vsix") return { icon: "file-archive", color: "#f59e0b" };
+        if (ext === "zip" || ext === "tar" || ext === "gz" || ext === "7z" || ext === "rar" || ext === "podext" || ext === "dgxext" || ext === "vsix") return { icon: "file-archive", color: "#f59e0b" };
 
         return { icon: "file", color: theme ? theme.textMuted : "#656565" };
     }

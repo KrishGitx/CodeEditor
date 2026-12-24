@@ -471,7 +471,7 @@ class FormatterManager:
 
             # Diagnostic logging: Section 3 Runtime Details
             print("[JavaRuntime] === FORMATTER SUBPROCESS RUNTIME CONFIGURATION ===")
-            print(f"[JavaRuntime] DGX Studio IDE runtime: Python {sys.version.split()[0]} (IDE process does not run in a JVM)")
+            print(f"[JavaRuntime] POD Studio IDE runtime: Python {sys.version.split()[0]} (IDE process does not run in a JVM)")
             print(f"[JavaRuntime] Exact formatter executable/JAR path: {tool_path}")
             print(f"[JavaRuntime] Complete formatter command: {' '.join(cmd) if isinstance(cmd, list) else cmd}")
             print(f"[JavaRuntime] Resolved Java executable for subprocess: {java_exe_to_use}")

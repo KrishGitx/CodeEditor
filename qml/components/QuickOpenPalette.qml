@@ -71,7 +71,7 @@ Item {
         {
             id: "workbench.action.files.openFolder",
             name: "File: Open Folder...",
-            relPath: "Open folder in DGX Studio",
+            relPath: "Open folder in POD Studio",
             icon: "folder",
             iconColor: "#ea580c",
             isCommand: true

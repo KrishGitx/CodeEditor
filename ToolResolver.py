@@ -600,6 +600,7 @@ def _locate_executable_uncached(cmd: str, custom_path: Optional[str] = None) -> 
 
     candidates.append(os.path.join(os.path.expanduser("~"), ".dotnet", "tools", bin_name))
 
+    candidates.append(os.path.join(os.path.expanduser("~"), ".pod", "bin", bin_name))
     candidates.append(os.path.join(os.path.expanduser("~"), ".dgx", "bin", bin_name))
 
     candidates.append(os.path.join(os.path.expanduser("~"), ".local", "bin", bin_name))

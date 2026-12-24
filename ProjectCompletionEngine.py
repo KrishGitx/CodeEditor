@@ -86,8 +86,8 @@ class ProjectCompletionEngine:
         # Workspace scan is now triggered externally via index_workspace() or set_recent_workspaces()
         # Called from main.py after the workspace folder is opened — not on a blind timer.
 
-        # DGX Internal Extension SDK subsystems (for DGX Studio extensions like VolumeControls)
-        dgx_ctx_members = [
+        # POD Internal Extension SDK subsystems (for POD Studio extensions like VolumeControls)
+        pod_ctx_members = [
             ("audio", "property"), ("shortcuts", "property"), ("notifications", "property"),
             ("editor", "property"), ("theme", "property"), ("ui", "property"),
             ("dialogs", "property"), ("clipboard", "property"), ("terminal", "property"),
@@ -129,9 +129,10 @@ class ProjectCompletionEngine:
             if lang_key not in self.COMMON_TYPE_MEMBERS:
                 self.COMMON_TYPE_MEMBERS[lang_key] = {}
             target_map = self.COMMON_TYPE_MEMBERS[lang_key]
-            target_map["DGXExtensionContext"] = dgx_ctx_members
-            target_map["ctx"] = dgx_ctx_members
-            target_map["_ctx"] = dgx_ctx_members
+            target_map["PODExtensionContext"] = pod_ctx_members
+            target_map["DGXExtensionContext"] = pod_ctx_members
+            target_map["ctx"] = pod_ctx_members
+            target_map["_ctx"] = pod_ctx_members
             target_map["AudioEngine"] = audio_members
             target_map["audio"] = audio_members
             target_map["ShortcutEngine"] = shortcut_members

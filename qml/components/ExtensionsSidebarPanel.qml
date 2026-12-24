@@ -39,9 +39,10 @@ Rectangle {
         for (var k = 0; k < list.length; k++) {
             var eid = (list[k].id || "").toLowerCase();
             installedMap[eid] = list[k];
-            if (eid.startsWith("dgx.")) {
+            if (eid.startsWith("pod.") || eid.startsWith("dgx.")) {
                 installedMap[eid.substring(4)] = list[k];
             } else {
+                installedMap["pod." + eid] = list[k];
                 installedMap["dgx." + eid] = list[k];
             }
         }
@@ -473,7 +474,9 @@ Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
-            spacing: 2
+            spacing: 0
+            reuseItems: true
+            cacheBuffer: 800
             boundsBehavior: Flickable.StopAtBounds
 
             model: root.filteredExtensions
@@ -486,36 +489,51 @@ Rectangle {
             delegate: Rectangle {
                 id: extCard
                 width: extListView.width
-                height: 72
+                height: 78
+                clip: true
                 color: cardMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#252525") : "transparent"
 
                 Rectangle {
                     anchors.bottom: parent.bottom
                     anchors.left: parent.left
+                    anchors.leftMargin: 12
                     anchors.right: parent.right
+                    anchors.rightMargin: 12
                     height: 1
                     color: (typeof theme !== "undefined" && theme) ? theme.borderSubtle : "#222222"
                 }
 
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: 10
-                    anchors.rightMargin: 10
-                    spacing: 8
+                    anchors.leftMargin: 12
+                    anchors.rightMargin: 14
+                    anchors.topMargin: 8
+                    anchors.bottomMargin: 9
+                    spacing: 10
 
                     // Extension Icon Avatar
                     Rectangle {
-                        Layout.preferredWidth: 32
-                        Layout.preferredHeight: 32
-                        radius: 5
+                        Layout.preferredWidth: 34
+                        Layout.preferredHeight: 34
+                        Layout.minimumWidth: 34
+                        Layout.alignment: Qt.AlignVCenter
+                        radius: 6
                         color: {
                             var n = (modelData.name || "").toLowerCase();
+                            if (n.indexOf("yt music") !== -1 || n.indexOf("youtube") !== -1) return "#221212";
                             if (n.indexOf("react") !== -1) return "#087ea4";
                             if (n.indexOf("astro") !== -1) return "#bc52ee";
                             if (n.indexOf("unity") !== -1) return "#222c37";
-                            if (n.indexOf("godot") !== -1) return "#478cbf";
+                            if (n.indexOf("godot") !== -1 || n.indexOf("gdscript") !== -1) return "#1e293b";
                             if (n.indexOf("rust") !== -1) return "#b7410e";
-                            if (n.indexOf("python") !== -1) return "#3572A5";
+                            if (n.indexOf("python") !== -1) return "#1e2633";
+                            if (n.indexOf("c++") !== -1 || n.indexOf("c/") !== -1) return "#004482";
+                            if (n.indexOf("c#") !== -1 || n.indexOf("csharp") !== -1) return "#241633";
+                            if (n.indexOf("javascript") !== -1 || n.indexOf("typescript") !== -1) return "#1f1d14";
+                            if (n.indexOf("go ") !== -1 || n === "go") return "#10242c";
+                            if (n.indexOf("json") !== -1) return "#e5e7eb";
+                            if (n.indexOf("qml") !== -1) return "#132619";
+                            if (n.indexOf("volume") !== -1) return "#15232e";
                             return (theme ? theme.bgPanel : "#2a2d2e");
                         }
                         border.color: (theme ? theme.borderSubtle : "#3c3c3c")
@@ -528,6 +546,7 @@ Rectangle {
                             height: 22
                             sourceSize: Qt.size(44, 44)
                             fillMode: Image.PreserveAspectFit
+                            cache: true
                             asynchronous: true
                             source: {
                                 var s = (modelData && (modelData.iconUrl || modelData.icon)) ? String(modelData.iconUrl || modelData.icon) : "";
@@ -551,11 +570,14 @@ Rectangle {
                     // Extension Info
                     ColumnLayout {
                         Layout.fillWidth: true
-                        spacing: 2
+                        Layout.minimumWidth: 0
+                        Layout.alignment: Qt.AlignVCenter
+                        spacing: 3
 
                         RowLayout {
                             Layout.fillWidth: true
-                            spacing: 4
+                            Layout.minimumWidth: 0
+                            spacing: 6
 
                             Text {
                                 text: modelData.name || modelData.id
@@ -564,7 +586,9 @@ Rectangle {
                                 font.bold: true
                                 color: (typeof theme !== "undefined" && theme) ? theme.textBright : "#ffffff"
                                 Layout.fillWidth: true
+                                Layout.minimumWidth: 0
                                 elide: Text.ElideRight
+                                maximumLineCount: 1
                             }
 
                             Text {
@@ -572,79 +596,103 @@ Rectangle {
                                 font.family: (typeof theme !== "undefined" && theme) ? theme.fontFamily : "Segoe UI"
                                 font.pixelSize: 9
                                 color: (typeof theme !== "undefined" && theme) ? theme.textDisabled : "#666666"
+                                Layout.alignment: Qt.AlignVCenter
+                                Layout.preferredWidth: implicitWidth
+                                maximumLineCount: 1
                             }
                         }
 
                         Text {
-                            text: modelData.description || "Extension package"
+                            text: {
+                                if (modelData.shortDescription) return modelData.shortDescription;
+                                var d = String(modelData.description || "Extension package");
+                                var nl = d.indexOf("\n");
+                                return nl !== -1 ? d.substring(0, nl) : d;
+                            }
                             font.family: (typeof theme !== "undefined" && theme) ? theme.fontFamily : "Segoe UI"
                             font.pixelSize: 10
                             color: (typeof theme !== "undefined" && theme) ? theme.textSecondary : "#858585"
                             Layout.fillWidth: true
+                            Layout.minimumWidth: 0
                             elide: Text.ElideRight
                             maximumLineCount: 1
                         }
 
                         RowLayout {
                             Layout.fillWidth: true
-                            spacing: 6
+                            Layout.minimumWidth: 0
+                            spacing: 8
 
                             Text {
-                                text: modelData.author || "DGX Studio"
+                                text: modelData.author || "POD Studio"
                                 font.family: (typeof theme !== "undefined" && theme) ? theme.fontFamily : "Segoe UI"
                                 font.pixelSize: 9
                                 color: (typeof theme !== "undefined" && theme) ? theme.textDisabled : "#666666"
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                Layout.alignment: Qt.AlignVCenter
+                                elide: Text.ElideRight
+                                maximumLineCount: 1
                             }
-
-                            Item { Layout.fillWidth: true }
 
                             // Enable / Disable / Install Action
                             Rectangle {
-                                width: (modelData.is_marketplace && !modelData.installed) ? 66 : 56
-                                height: 18
+                                id: actionBtn
+                                objectName: "extActionBtn"
+                                readonly property bool isInstalling: Boolean(root.installingMap[modelData.id])
+                                readonly property bool isInstallAction: Boolean(modelData.is_marketplace && !modelData.installed)
+                                Layout.preferredWidth: Math.max(isInstallAction ? 66 : 54, actionBtnRow.implicitWidth + 16)
+                                Layout.minimumWidth: isInstallAction ? 66 : 54
+                                Layout.preferredHeight: 20
+                                Layout.alignment: Qt.AlignVCenter
                                 radius: 3
-                                color: (modelData.is_marketplace && !modelData.installed)
+                                color: isInstallAction
                                        ? ((typeof theme !== "undefined" && theme) ? theme.accent : "#0078d4")
                                        : (modelData.enabled
                                           ? ((typeof theme !== "undefined" && theme) ? theme.bgSurfaceHover : "#333333")
                                           : ((typeof theme !== "undefined" && theme) ? theme.accent : "#0078d4"))
-                                border.color: (typeof theme !== "undefined" && theme) ? theme.borderNormal : "#444444"
+                                border.color: isInstallAction
+                                              ? "transparent"
+                                              : ((typeof theme !== "undefined" && theme) ? theme.borderNormal : "#444444")
                                 border.width: 1
-                                opacity: root.installingMap[modelData.id] ? 0.6 : 1.0
+                                opacity: isInstalling ? 0.6 : 1.0
 
-                                RowLayout {
+                                Row {
+                                    id: actionBtnRow
                                     anchors.centerIn: parent
                                     spacing: 4
 
                                     VectorIcon {
-                                        visible: modelData.is_marketplace && !modelData.installed
-                                        name: root.installingMap[modelData.id] ? "refresh" : "install"
+                                        visible: actionBtn.isInstallAction
+                                        name: actionBtn.isInstalling ? "refresh" : "install"
                                         size: 10
                                         color: "#ffffff"
+                                        anchors.verticalCenter: parent.verticalCenter
                                     }
 
                                     Text {
                                         text: {
-                                            if (root.installingMap[modelData.id]) return "Installing…";
-                                            if (modelData.is_marketplace && !modelData.installed) return "Install";
+                                            if (actionBtn.isInstalling) return "Installing…";
+                                            if (actionBtn.isInstallAction) return "Install";
                                             return modelData.enabled ? "Disable" : "Enable";
                                         }
                                         font.family: (typeof theme !== "undefined" && theme) ? theme.fontFamily : "Segoe UI"
                                         font.pixelSize: 9
                                         font.bold: true
-                                        color: (modelData.enabled && !(modelData.is_marketplace && !modelData.installed))
+                                        color: (modelData.enabled && !actionBtn.isInstallAction)
                                                ? ((typeof theme !== "undefined" && theme) ? theme.textPrimary : "#cccccc")
                                                : "#ffffff"
+                                        anchors.verticalCenter: parent.verticalCenter
                                     }
                                 }
 
                                 MouseArea {
                                     anchors.fill: parent
                                     hoverEnabled: true
-                                    cursorShape: root.installingMap[modelData.id] ? Qt.ArrowCursor : Qt.PointingHandCursor
+                                    cursorShape: actionBtn.isInstalling ? Qt.ArrowCursor : Qt.PointingHandCursor
                                     onClicked: {
-                                        if (root.installingMap[modelData.id]) return;
-                                        if (modelData.is_marketplace && !modelData.installed) {
+                                        if (actionBtn.isInstalling) return;
+                                        if (actionBtn.isInstallAction) {
                                             var newMap = Object.assign({}, root.installingMap);
                                             newMap[modelData.id] = true;
                                             root.installingMap = newMap;

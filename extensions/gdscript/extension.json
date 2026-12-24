@@ -1,6 +1,8 @@
 {
-  "id": "dgx.gdscript",
+  "id": "pod.gdscript",
   "name": "GDScript / Godot Extension",
+  "icon": "icon.svg",
+  "description": "Godot GDScript editing support for .gd files.\n\nWhat it includes:\n• Live autocomplete and symbol lookup for Godot APIs and project scripts\n• Real-time script diagnostics reported straight from Godot\n• Configurable LSP port (defaults to port 6005)\n\nHow it works:\nConnects over TCP (127.0.0.1:6005 by default) to the language server built into your running Godot editor. Open your project in Godot first, and POD Studio automatically syncs script intelligence as you edit.",
   "languages": ["gdscript"],
   "extensions": [".gd"],
   "main": "main.py",

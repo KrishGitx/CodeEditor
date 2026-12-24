@@ -15,6 +15,17 @@ Item {
     property int selectionEnd: -1
     property string originalSelectedText: ""
     property string languageId: ""
+    property string imageUrlsJson: ""
+
+    readonly property var imageUrls: {
+        if (!root.imageUrlsJson) return [];
+        try {
+            var arr = JSON.parse(root.imageUrlsJson);
+            return Array.isArray(arr) ? arr : [];
+        } catch (e) {
+            return [];
+        }
+    }
 
     signal replaceSelectionRequested(int startPos, int endPos, string newCode, string originalText)
     signal insertCodeRequested(string code)
@@ -52,7 +63,7 @@ Item {
             Layout.fillWidth: true
 
             Text {
-                text: root.role === "user" ? "You" : "DGX AI"
+                text: root.role === "user" ? "You" : "POD AI"
                 color: root.role === "user" ? (theme ? theme.accent : "#0078d4") : (theme ? theme.textPrimary : "#cccccc")
                 font.pixelSize: 11
                 font.bold: true
@@ -158,6 +169,37 @@ Item {
                 anchors.top: parent.top
                 anchors.margins: 8
                 spacing: 8
+
+                // Attached Images Preview (sent by user)
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    visible: root.imageUrls.length > 0
+
+                    Repeater {
+                        model: root.imageUrls
+
+                        delegate: Rectangle {
+                            width: 72
+                            height: 54
+                            radius: 4
+                            color: theme ? theme.bgPanel : "#181818"
+                            border.color: theme ? theme.borderSubtle : "#333333"
+                            border.width: 1
+                            clip: true
+
+                            Image {
+                                anchors.fill: parent
+                                anchors.margins: 1
+                                source: modelData
+                                sourceSize: Qt.size(144, 108)
+                                fillMode: Image.PreserveAspectCrop
+                                asynchronous: true
+                                cache: true
+                            }
+                        }
+                    }
+                }
 
                 TextEdit {
                     id: streamingRawTextEdit

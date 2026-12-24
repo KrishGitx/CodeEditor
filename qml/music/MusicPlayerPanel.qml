@@ -12,6 +12,12 @@ Rectangle {
     property string currentVideoId: ""
     property string currentCoverUrl: ""
     property bool isAudioStalled: (typeof musicPlayer !== "undefined" && musicPlayer && musicPlayer.audioStalled !== undefined) ? musicPlayer.audioStalled : false
+    property string playbackErrorText: ""
+    property string streamSource: (typeof musicPlayer !== "undefined" && musicPlayer && musicPlayer.streamSource) ? musicPlayer.streamSource : ""
+    property string streamNoticeText: ""
+    property string updateStatusText: (typeof musicPlayer !== "undefined" && musicPlayer && musicPlayer.updateStatus) ? musicPlayer.updateStatus : ""
+    property bool isUpdatingEngine: (typeof musicPlayer !== "undefined" && musicPlayer && musicPlayer.updateBusy) ? musicPlayer.updateBusy : false
+    property string engineVersionsText: (typeof musicPlayer !== "undefined" && musicPlayer && musicPlayer.engineVersions) ? musicPlayer.engineVersions : ""
     property real currentVolume: 0.8
     property string viewMode: "search" // "player" or "search"
     property string activeCategory: "feed" // "feed", "liked", "playlists"
@@ -60,6 +66,8 @@ Rectangle {
             if (savedVol) {
                 var v = parseFloat(savedVol);
                 if (!isNaN(v)) {
+                    if (v > 1.0) v = v / 100.0;
+                    v = Math.max(0.0, Math.min(1.0, v));
                     root.currentVolume = v;
                     if (typeof musicPlayer !== "undefined" && musicPlayer && musicPlayer.set_volume) {
                         musicPlayer.set_volume(v);
@@ -78,6 +86,9 @@ Rectangle {
                 root.currentTitle = musicPlayer.currentTitle || "No Track Selected";
                 root.currentArtist = musicPlayer.currentArtist || "Ready to Play";
                 root.totalDurationSec = musicPlayer.currentDuration || 210;
+                if (musicPlayer.get_position_sec) {
+                    root.currentPositionSec = musicPlayer.get_position_sec();
+                }
                 root.isCurrentLiked = Boolean(root.likedMap[root.currentVideoId]) || (musicPlayer.is_liked ? musicPlayer.is_liked(root.currentVideoId) : false);
             }
         }
@@ -186,10 +197,17 @@ Rectangle {
 
     Timer {
         id: playbackTimer
-        interval: 1000
+        interval: 500
         running: (root.playbackState === "playing") && !root.isAudioStalled
         repeat: true
         onTriggered: {
+            if (typeof musicPlayer !== "undefined" && musicPlayer && musicPlayer.get_position_sec) {
+                var pos = musicPlayer.get_position_sec();
+                if (pos >= 0) {
+                    root.currentPositionSec = pos;
+                    return;
+                }
+            }
             if (root.currentPositionSec < root.totalDurationSec) {
                 root.currentPositionSec += 1;
             }
@@ -290,7 +308,10 @@ Rectangle {
         function onPlaybackStateChanged(state) {
             root.playbackState = state;
             if (state === "playing") {
+                root.playbackErrorText = "";
                 playbackTimer.restart();
+            } else if (state === "loading") {
+                root.playbackErrorText = "";
             }
         }
 
@@ -298,16 +319,40 @@ Rectangle {
             root.isAudioStalled = stalled;
         }
 
+        function onPlaybackError(err) {
+            root.playbackErrorText = err || "";
+        }
+
+        function onStreamSourceChanged(src) {
+            root.streamSource = src || "";
+            if (src !== "soundcloud") {
+                root.streamNoticeText = "";
+            }
+        }
+
+        function onPlaybackNotice(title, msg) {
+            root.streamNoticeText = msg || title || "";
+        }
+
+        function onUpdateStatusChanged(status, busy, versions) {
+            root.updateStatusText = status || "";
+            root.isUpdatingEngine = Boolean(busy);
+            if (versions) root.engineVersionsText = versions;
+        }
+
         function onCurrentSongChanged(title, artist, videoId, duration) {
+            var isSameSong = Boolean(root.currentVideoId && root.currentVideoId === videoId);
             var isPlaceholder = Boolean(title && title.indexOf("Track ") === 0);
-            var hasRealLocal = Boolean(root.currentVideoId === videoId && root.currentTitle && root.currentTitle !== "No Track Selected" && root.currentTitle.indexOf("Track ") !== 0);
+            var hasRealLocal = Boolean(isSameSong && root.currentTitle && root.currentTitle !== "No Track Selected" && root.currentTitle.indexOf("Track ") !== 0);
             if (!isPlaceholder || !hasRealLocal) {
                 root.currentTitle = title;
                 root.currentArtist = artist;
             }
             root.currentVideoId = videoId;
             root.totalDurationSec = duration || 210;
-            root.currentPositionSec = 0;
+            if (!isSameSong) {
+                root.currentPositionSec = 0;
+            }
             root.viewMode = "player";
             if (typeof musicPlayer !== "undefined" && musicPlayer && musicPlayer.is_liked) {
                 root.isCurrentLiked = musicPlayer.is_liked(videoId);
@@ -361,6 +406,53 @@ Rectangle {
                     font.bold: true
                     elide: Text.ElideRight
                     Layout.fillWidth: true
+                }
+
+                // Check & Apply YT Music Updates Button
+                Rectangle {
+                    width: 22
+                    height: 22
+                    radius: (theme && theme.currentTheme === "glass") ? 5 : 3
+                    visible: typeof musicPlayer !== "undefined" && musicPlayer
+                    color: updateMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#2a2d2e") : "transparent"
+
+                    VectorIcon {
+                        id: updateIcon
+                        anchors.centerIn: parent
+                        name: "refresh"
+                        size: 11
+                        color: root.isUpdatingEngine ? (theme ? (theme.accent || "#38bdf8") : "#38bdf8") : (theme ? theme.textSecondary : "#858585")
+
+                        RotationAnimation on rotation {
+                            from: 0
+                            to: 360
+                            duration: 900
+                            loops: Animation.Infinite
+                            running: root.isUpdatingEngine && root.visible
+                        }
+                    }
+
+                    ToolTip.visible: updateMa.containsMouse
+                    ToolTip.text: {
+                        var head = root.isUpdatingEngine ? "Updating YT Music..." : "Check YT Music Updates";
+                        var parts = [head];
+                        if (root.updateStatusText) parts.push(root.updateStatusText);
+                        if (root.engineVersionsText) parts.push(root.engineVersionsText);
+                        return parts.join("\n");
+                    }
+
+                    MouseArea {
+                        id: updateMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        enabled: !root.isUpdatingEngine
+                        onClicked: {
+                            if (typeof musicPlayer !== "undefined" && musicPlayer && musicPlayer.check_for_updates) {
+                                musicPlayer.check_for_updates();
+                            }
+                        }
+                    }
                 }
 
                 // View Mode Toggle (Disc for player, Search for song search)
@@ -596,8 +688,8 @@ Rectangle {
                         Item { Layout.fillWidth: true }
 
                         Text {
-                            text: root.isAudioStalled ? "BUFFERING AUDIO..." : (root.playbackOrigin === "search" ? "✦ SMART SIMILAR AUTOPLAY" : (root.playbackState === "playing" ? "FREQUENCY EQ ON" : "STUDIO OFF"))
-                            color: root.isAudioStalled ? "#f59e0b" : (root.playbackOrigin === "search" ? (theme ? (theme.accent || "#38bdf8") : "#38bdf8") : (root.playbackState === "playing" ? (theme ? (theme.successMuted || "#5e817a") : "#5e817a") : (theme ? theme.textMuted : "#656565")))
+                            text: root.playbackErrorText.length > 0 ? "PLAYBACK ERROR" : (root.playbackState === "loading" ? "LOADING STREAM..." : (root.isAudioStalled ? "BUFFERING AUDIO..." : (root.streamSource === "soundcloud" ? "USING SOUNDCLOUD" : (root.playbackOrigin === "search" ? "✦ SMART SIMILAR AUTOPLAY" : (root.playbackState === "playing" ? "FREQUENCY EQ ON" : "STUDIO OFF")))))
+                            color: root.playbackErrorText.length > 0 ? "#ef4444" : (root.playbackState === "loading" ? (theme ? (theme.accent || "#38bdf8") : "#38bdf8") : (root.isAudioStalled ? "#f59e0b" : (root.streamSource === "soundcloud" ? "#f97316" : (root.playbackOrigin === "search" ? (theme ? (theme.accent || "#38bdf8") : "#38bdf8") : (root.playbackState === "playing" ? (theme ? (theme.successMuted || "#5e817a") : "#5e817a") : (theme ? theme.textMuted : "#656565"))))))
                             font.pixelSize: 8
                             font.bold: true
                             font.letterSpacing: 0.5
@@ -610,6 +702,38 @@ Rectangle {
                             color: theme ? theme.textMuted : "#656565"
                             font.pixelSize: 9
                             font.family: theme ? theme.fontFamilyMono : "monospace"
+                        }
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        visible: root.playbackErrorText.length === 0 && root.streamSource === "soundcloud" && root.streamNoticeText.length > 0
+                        text: root.streamNoticeText
+                        color: "#fb923c"
+                        font.pixelSize: 9
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.Wrap
+                        maximumLineCount: 2
+                        elide: Text.ElideRight
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        visible: root.playbackErrorText.length > 0
+                        text: root.playbackErrorText
+                        color: "#f87171"
+                        font.pixelSize: 9
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.Wrap
+                        maximumLineCount: 2
+                        elide: Text.ElideRight
+                        ToolTip.visible: errMa.containsMouse
+                        ToolTip.text: root.playbackErrorText
+
+                        MouseArea {
+                            id: errMa
+                            anchors.fill: parent
+                            hoverEnabled: true
                         }
                     }
                 }
@@ -2034,6 +2158,9 @@ Rectangle {
         root.currentCoverUrl = "";
         root.viewMode = "player";
         root.playbackState = "loading";
+        root.playbackErrorText = "";
+        root.streamSource = "";
+        root.streamNoticeText = "";
 
         // Track playback history
         root.songHistory.push({

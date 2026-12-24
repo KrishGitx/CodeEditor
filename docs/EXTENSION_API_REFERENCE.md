@@ -1,8 +1,8 @@
-# DGX Pure-Python Extension API Reference Manual
+# POD Pure-Python Extension API Reference Manual
 
-Welcome to the **DGX Extension Engine Language & API Reference**. 
+Welcome to the **POD Extension Engine Language & API Reference**. 
 
-DGX allows developers and power users to author rich, high-performance extensions using **100% Pure Python**. You do not need to learn QML, write HTML/CSS, or touch C++ Qt bindings. DGX provides a declarative Python SDK that automatically maps your components, floating mascots, custom tabs, modal dialogs, and multimedia to native GPU-accelerated Qt Quick items.
+POD allows developers and power users to author rich, high-performance extensions using **100% Pure Python**. You do not need to learn QML, write HTML/CSS, or touch C++ Qt bindings. POD provides a declarative Python SDK that automatically maps your components, floating mascots, custom tabs, modal dialogs, and multimedia to native GPU-accelerated Qt Quick items.
 
 ---
 
@@ -48,11 +48,11 @@ DGX allows developers and power users to author rich, high-performance extension
 
 ## 1. Architecture & Lifecycle
 
-DGX extensions run inside an isolated Python execution context managed by `ExtensionManager`. When an extension is loaded, its declarative UI objects are serialized into a lightweight virtual DOM tree and rendered by native QML components in the main IDE window.
+POD extensions run inside an isolated Python execution context managed by `ExtensionManager`. When an extension is loaded, its declarative UI objects are serialized into a lightweight virtual DOM tree and rendered by native QML components in the main IDE window.
 
 ### Directory Structure
 
-Extensions live in either the user directory (`~/.dgx/extensions/<extension_name>/`) or the installation folder (`extensions/<extension_name>/`):
+Extensions live in either the user directory (`~/.pod/extensions/<extension_name>/`) or the installation folder (`extensions/<extension_name>/`):
 
 ```text
 my_companion_extension/
@@ -92,7 +92,7 @@ Every extension must have an `extension.json` file in its root:
 def activate(ctx):
     """
     Called when the extension is loaded or enabled.
-    :param ctx: DGXExtensionContext instance providing access to all subsystems.
+    :param ctx: PODExtensionContext instance providing access to all subsystems.
     """
     ctx.notifications.show("Companion", "Screen Companion has been activated!")
     
@@ -150,7 +150,7 @@ input_box = ctx.ui.TextInput(placeholder="Enter search...", on_change=lambda val
 
 ### `ctx.settings`
 
-Seamlessly register custom settings in the **DGX Settings Dialog (Preferences -> Extensions)**.
+Seamlessly register custom settings in the **POD Settings Dialog (Preferences -> Extensions)**.
 
 #### `ctx.settings.register_setting(key, title, type, default, options=None, description="")`
 
@@ -228,7 +228,7 @@ ctx.shortcuts.register("Ctrl+Alt+C", toggle_companion, "Toggle Screen Companion"
 
 ### `ctx.mouse`
 
-Hook into mouse scroll/wheel and click events across DGX Studio. Perfect for building volume controllers, gesture navigators, zoom utilities, or interactive canvas tools.
+Hook into mouse scroll/wheel and click events across POD Studio. Perfect for building volume controllers, gesture navigators, zoom utilities, or interactive canvas tools.
 
 | Method | Return Type | Description |
 | :--- | :--- | :--- |
@@ -242,9 +242,9 @@ Hook into mouse scroll/wheel and click events across DGX Studio. Perfect for bui
 
 #### Example: Mouse Scroll Volume Control Extension
 ```python
-from ExtensionSDK import DGXExtensionContext
+from ExtensionSDK import PODExtensionContext
 
-def activate(ctx: DGXExtensionContext):
+def activate(ctx: PODExtensionContext):
     # Register mouse scroll listener
     ctx.mouse.on_scroll(on_scroll)
     ctx.notifications.show("Volume Extension", "Mouse scroll volume listener active!")
@@ -399,7 +399,7 @@ ctx.notifications.show("Success", "Build completed in 1.4s!", level="info")
 
 ### `ctx.terminal`
 
-Interact directly with the built-in DGX Terminal panel.
+Interact directly with the built-in POD Terminal panel.
 
 ```python
 # Send a command to run in the user's active terminal panel
@@ -463,7 +463,7 @@ ctx.timers.clear_timer(interval_id)
 
 ## 3. View Hosts
 
-DGX provides 3 top-level view hosts for displaying your UI:
+POD provides 3 top-level view hosts for displaying your UI:
 
 ### Floating Screen Mascots
 
@@ -512,7 +512,7 @@ Renders your custom UI as a first-class editor tab alongside code files.
 
 ## 4. Component Catalog
 
-DGX provides **27 declarative UI components** in `ctx.ui.*`.
+POD provides **27 declarative UI components** in `ctx.ui.*`.
 
 ### Layout Containers
 
@@ -627,7 +627,7 @@ Full web browser viewport rendering remote websites or custom local HTML/CSS/JS.
 
 Extensions integrate automatically into the IDE's **Settings Dialog** under the **Extensions** category.
 
-Settings are persisted in `~/.dgx/extension_settings.json` and persist across IDE restarts.
+Settings are persisted in `~/.pod/extension_settings.json` and persist across IDE restarts.
 
 ```python
 # Register
@@ -777,7 +777,7 @@ def activate(ctx):
             ctx.ui.Grid(columns=3, items=[
                 ctx.ui.Card("Files", items=[ctx.ui.Text("42 modules")]),
                 ctx.ui.Card("Tests", items=[ctx.ui.Badge("100% Passed", background="#10b981")]),
-                ctx.ui.Card("Engine", items=[ctx.ui.Text("DGX Pure-Python v2.0")])
+                ctx.ui.Card("Engine", items=[ctx.ui.Text("POD Pure-Python v2.0")])
             ]),
             progress,
             ctx.ui.Header("Documentation Walkthrough", level=3),
@@ -816,7 +816,7 @@ def activate(ctx):
 
 ## Conclusion
 
-With the **DGX Pure-Python Extension Engine**, extensions are:
+With the **POD Pure-Python Extension Engine**, extensions are:
 1. **100% Pythonic**: No QML, no HTML/CSS required.
 2. **GPU Accelerated**: Declarative trees render to native C++/Qt Quick primitives.
 3. **Deeply Integrated**: Floating mascots, tabs, modals, settings, audio, and particles all work out-of-the-box.

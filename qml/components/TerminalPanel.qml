@@ -1125,6 +1125,10 @@ Rectangle {
 
     function executeCustomAction(customAction, actionType, commands) {
         root.activeTab = "TERMINAL";
+        if (typeof mainWindow !== "undefined" && mainWindow) {
+            mainWindow.terminalVisible = true;
+        }
+
         var cmdList = [];
         if (commands && Array.isArray(commands) && commands.length > 0) {
             for (var i = 0; i < commands.length; i++) {
@@ -1143,9 +1147,29 @@ Rectangle {
 
         var shellType = (actionType || "bash").toLowerCase();
 
-        if (typeof terminalBackend !== "undefined" && terminalBackend && terminalBackend.execute_command_sequence) {
-            terminalBackend.execute_command_sequence(cmdList, shellType);
-            return;
+        // Flush any pending output and echo the commands visibly in the active terminal
+        if (root.pendingTerminalChunk.length > 0) {
+            root._commitChunkToModel(root.pendingTerminalChunk, false);
+            root.pendingTerminalChunk = "";
+        }
+        var promptStr = root.currentPrompt || "$ ";
+        var displayCmd = cmdList.join(" && ");
+        root._commitChunkToModel(promptStr + displayCmd + "\n", true);
+        scrollTimer.restart();
+
+        if (typeof terminalBackend !== "undefined" && terminalBackend) {
+            if (terminalBackend.ensure_default_session) {
+                terminalBackend.ensure_default_session();
+            }
+            var targetSession = (typeof root.activeSessionId === "number" && root.activeSessionId >= 0) ? root.activeSessionId : 0;
+            if (terminalBackend.execute_session_command_sequence) {
+                terminalBackend.execute_session_command_sequence(targetSession, cmdList, shellType);
+                return;
+            }
+            if (terminalBackend.execute_command_sequence) {
+                terminalBackend.execute_command_sequence(cmdList, shellType);
+                return;
+            }
         }
 
         if (cmdList.length === 1) {

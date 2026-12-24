@@ -1,9 +1,9 @@
 {
-  "id": "dgx.go",
+  "id": "pod.go",
   "name": "Go Language Extension",
   "version": "1.0.0",
-  "description": "Go language support and gofmt provider",
-  "author": "DGX Studio",
+  "description": "Language support and automatic formatting for Go files (.go).\n\nWhat it includes:\n• One-click code formatting using Go's official style rules\n• Works across standalone Go files and full Go modules\n• Built-in install instructions if Go isn't detected yet\n\nHow it works:\nCalls gofmt from your Go toolchain to clean up indentation, spacing, and alignment so every .go file follows the exact standard Go format without extra config.",
+  "author": "POD Studio",
   "languages": [
     "go"
   ],
@@ -28,5 +28,5 @@
       "instructions": "Install the official Go distribution which includes gofmt."
     }
   },
-  "icon": "terminal"
+  "icon": "icon.svg"
 }

@@ -1,9 +1,9 @@
 {
-  "id": "dgx.json",
+  "id": "pod.json",
   "name": "JSON Language Extension",
   "version": "1.0.0",
-  "description": "Standard JSON formatting and validation for DGX Studio",
-  "author": "DGX Studio",
+  "description": "Built-in formatting and validation for JSON files (.json).\n\nWhat it includes:\n• Zero-setup formatting that works immediately with no external installs\n• Syntax checking for trailing commas, missing quotes, and invalid structures\n• Clean indentation matched to your editor preferences\n\nHow it works:\nUses Python's built-in json parser right inside POD Studio to validate and pretty-print .json files instantly—great for configs, manifests, and API payloads.",
+  "author": "POD Studio",
   "languages": [
     "json"
   ],
@@ -18,10 +18,10 @@
     "type": "json",
     "executable": "Built-in (Python Standard Library)",
     "installGuide": {
-      "all": "Included in standard DGX Studio runtime environment.",
+      "all": "Included in standard POD Studio runtime environment.",
       "docsUrl": "https://docs.python.org/3/library/json.html",
       "instructions": "Built-in JSON parser and formatter is always available."
     }
   },
-  "icon": "file-code"
+  "icon": "icon.svg"
 }

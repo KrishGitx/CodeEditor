@@ -1,5 +1,5 @@
 """
-AIReplacementEngine.py - Protocol Parser & Scope Validator for DGX Studio AI Code Replacement.
+AIReplacementEngine.py - Protocol Parser & Scope Validator for POD Studio AI Code Replacement.
 Enforces the 3-State Protocol: [REPLACEMENT_CODE], [NO_CHANGE], [INSUFFICIENT_CONTEXT].
 Validates scope preservation and blocks unauthorized full-file/full-block expansions on partial selections.
 """
