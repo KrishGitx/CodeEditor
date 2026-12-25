@@ -1,0 +1,293 @@
+{
+  "id": "misty_sakura",
+  "name": "Misty Sakura",
+  "type": "light",
+  "category": "theme",
+  "color": "#bfc4c0",
+  "palette": [
+    "#d2d4cf",
+    "#8e9691",
+    "#c98e9d"
+  ],
+  "bgRoot": "#00000000",
+  "bgHeader": "#78bcc0bc",
+  "bgPanel": "#52b8bcb8",
+  "bgEditor": "#8ec6cac6",
+  "bgSidebar": "#6eb5bab6",
+  "bgTerminal": "#84b8bcb8",
+  "bgSurface": "#48d4d6d2",
+  "bgSurfaceHover": "#28363e3c",
+  "bgSurfaceActive": "#38363e3c",
+  "bgSelected": "#38b87382",
+  "bgInput": "#68d6d8d4",
+  "bgPopup": "#e8d2d4d0",
+  "borderSubtle": "#22202626",
+  "borderNormal": "#38202626",
+  "borderFocus": "#92a85c6e",
+  "borderCurrentLine": "#16202626",
+  "textPrimary": "#202626",
+  "textSecondary": "#3b4543",
+  "textMuted": "#525d5b",
+  "textDisabled": "#737c7a",
+  "textBright": "#141818",
+  "accent": "#a85c6e",
+  "accentHover": "#bf7183",
+  "accentActive": "#844454",
+  "accentMuted": "#2ea85c6e",
+  "terminalPrompt": "#943456",
+  "success": "#2f5d47",
+  "warning": "#875a26",
+  "error": "#9c3342",
+  "info": "#2b5973",
+  "synKeyword": "#943456",
+  "synFunction": "#21485e",
+  "synString": "#29523e",
+  "synNumber": "#704325",
+  "synComment": "#4e5754",
+  "synType": "#285055",
+  "synCurrentLine": "#14202626",
+  "synSelection": "#44b87382",
+  "editorLineNumberForeground": "#4f5855",
+  "editorLineNumberActiveForeground": "#141919",
+  "editorIndentGuideBackground": "#20202626",
+  "editorIndentGuideActiveBackground": "#44202626",
+  "background": "#00000000",
+  "foreground": "#1c2121",
+  "syntax": {
+    "keywords": "#943456",
+    "functions": "#21485e",
+    "strings": "#29523e",
+    "numbers": "#704325",
+    "comments": "#4e5754",
+    "types": "#285055",
+    "properties": "#6e4554",
+    "variables": "#1c2121",
+    "operators": "#4d3e44",
+    "preprocessor": "#a64362",
+    "paren": "#3e4645",
+    "bracket": "#344c57",
+    "brace": "#7a4254",
+    "angle": "#305345",
+    "semicolon": "#515a58",
+    "colon": "#444d4b",
+    "current_line": "#14202626",
+    "selection": "#44b87382"
+  },
+  "windowBackdrop": {
+    "enabled": true,
+    "blur": 0.42,
+    "tint": "#a8aea9"
+  },
+  "chrome": {
+    "windowBorderVisible": true,
+    "windowBorderColor": "#30202626"
+  },
+  "visuals": {
+    "fallbackColor": "#c0c4bf",
+    "baseGradients": [
+      {
+        "id": "overcastSky",
+        "type": "linear",
+        "orientation": "vertical",
+        "opacity": 1.0,
+        "stops": [
+          {
+            "position": 0.0,
+            "color": "#ebd7d8d3"
+          },
+          {
+            "position": 0.3,
+            "color": "#e6cacdc8"
+          },
+          {
+            "position": 0.62,
+            "color": "#e2b9beb9"
+          },
+          {
+            "position": 1.0,
+            "color": "#e6a7ada8"
+          }
+        ]
+      },
+      {
+        "id": "softWarmMistGlow",
+        "type": "radial",
+        "centerX": 0.38,
+        "centerY": 0.24,
+        "radius": 0.58,
+        "opacity": 0.44,
+        "stops": [
+          {
+            "position": 0.0,
+            "color": "#d8ebe8e2"
+          },
+          {
+            "position": 0.42,
+            "color": "#6cd4d5d0"
+          },
+          {
+            "position": 0.78,
+            "color": "#1cb8bdb8"
+          },
+          {
+            "position": 1.0,
+            "color": "#00000000"
+          }
+        ]
+      },
+      {
+        "id": "blossomBackGlow",
+        "type": "radial",
+        "centerX": 0.78,
+        "centerY": 0.32,
+        "radius": 0.42,
+        "opacity": 0.28,
+        "stops": [
+          {
+            "position": 0.0,
+            "color": "#b8eddde0"
+          },
+          {
+            "position": 0.45,
+            "color": "#48d8d5d2"
+          },
+          {
+            "position": 1.0,
+            "color": "#00000000"
+          }
+        ]
+      }
+    ],
+    "layers": [
+      {
+        "id": "sakuraForestBg",
+        "source": "assets/misty_sakura/sakura-forest-bg.png",
+        "anchor": "fill",
+        "fillMode": "preserve-crop",
+        "opacity": 0.9,
+        "z": 0
+      },
+      {
+        "id": "mistMid",
+        "source": "assets/misty_sakura/mist-drift.png",
+        "anchor": "center",
+        "widthRatio": 1.32,
+        "heightRatio": 0.54,
+        "xOffsetRatio": 0.0,
+        "yOffsetRatio": -0.02,
+        "fillMode": "stretch",
+        "opacity": 0.42,
+        "motion": {
+          "driftXRatio": 0.07,
+          "driftYRatio": 0.012,
+          "durationMs": 22000,
+          "opacityMin": 0.28,
+          "opacityMax": 0.5,
+          "pulseDurationMs": 15000
+        }
+      },
+      {
+        "id": "sakuraBranchLeft",
+        "source": "assets/misty_sakura/sakura-branch-left.png",
+        "anchor": "top-left",
+        "widthRatio": 0.34,
+        "heightRatio": 0.36,
+        "xOffsetRatio": -0.04,
+        "yOffsetRatio": 0.14,
+        "fillMode": "preserve-fit",
+        "opacity": 0.52,
+        "blur": 0.34
+      },
+      {
+        "id": "sakuraBranchTop",
+        "source": "assets/misty_sakura/sakura-branch-top.png",
+        "anchor": "top-center",
+        "widthRatio": 0.34,
+        "heightRatio": 0.22,
+        "xOffsetRatio": -0.1,
+        "yOffsetRatio": -0.05,
+        "fillMode": "preserve-fit",
+        "opacity": 0.72,
+        "blur": 0.26
+      },
+      {
+        "id": "sakuraBranchRight",
+        "source": "assets/misty_sakura/sakura-branch-right.png",
+        "anchor": "top-right",
+        "widthRatio": 0.56,
+        "heightRatio": 0.72,
+        "xOffsetRatio": 0.01,
+        "yOffsetRatio": 0.06,
+        "fillMode": "preserve-fit",
+        "opacity": 0.95,
+        "z": 2
+      },
+      {
+        "id": "mistLow",
+        "source": "assets/misty_sakura/mist-drift.png",
+        "anchor": "bottom-left",
+        "widthRatio": 1.32,
+        "heightRatio": 0.38,
+        "xOffsetRatio": -0.16,
+        "yOffsetRatio": -0.02,
+        "fillMode": "stretch",
+        "opacity": 0.38,
+        "motion": {
+          "driftXRatio": -0.08,
+          "driftYRatio": 0.01,
+          "durationMs": 20000,
+          "opacityMin": 0.26,
+          "opacityMax": 0.46,
+          "pulseDurationMs": 13500
+        }
+      }
+    ],
+    "overlays": {
+      "grain": {
+        "enabled": true,
+        "source": "assets/misty_sakura/washi-grain.png",
+        "opacity": 0.038,
+        "tile": true
+      },
+      "vignette": {
+        "enabled": true,
+        "opacity": 0.14,
+        "color": "#7b827d"
+      }
+    },
+    "effects": {
+      "blur": {
+        "enabled": false,
+        "amount": 0.0
+      }
+    },
+    "particles": {
+      "enabled": true,
+      "type": "sprite",
+      "source": "assets/misty_sakura/sakura-petal.svg",
+      "behindLayers": true,
+      "count": 15,
+      "minSize": 13,
+      "maxSize": 25,
+      "minOpacity": 0.36,
+      "maxOpacity": 0.58,
+      "highlightEvery": 5,
+      "highlightOpacity": 0.8,
+      "minDurationMs": 16000,
+      "maxDurationMs": 30000,
+      "spawnXMin": 0.54,
+      "spawnXMax": 0.94,
+      "spawnYMin": 0.2,
+      "spawnYMax": 0.48,
+      "driftX": -260,
+      "swayX": 36,
+      "rotate": true,
+      "minSpinDeg": -95,
+      "maxSpinDeg": 95,
+      "swayRotDeg": 28,
+      "halo": false,
+      "offscreenGapRatio": 0.25,
+      "seed": 7331
+    }
+  }
+}

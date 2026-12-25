@@ -1,0 +1,196 @@
+{
+  "id": "midnight_meadow",
+  "name": "Midnight Meadow",
+  "type": "dark",
+  "category": "theme",
+  "color": "#162638",
+  "palette": [
+    "#122132",
+    "#3a5f82",
+    "#b8d0e8"
+  ],
+
+  "bgRoot": "#00000000",
+  "bgHeader": "#840c1622",
+  "bgPanel": "#520b1520",
+  "bgEditor": "#9a0d1824",
+  "bgSidebar": "#800b1520",
+  "bgTerminal": "#8e09121c",
+  "bgSurface": "#3416283c",
+  "bgSurfaceHover": "#24b4d2ee",
+  "bgSurfaceActive": "#34b4d2ee",
+  "bgSelected": "#3c436f9c",
+  "bgInput": "#5c0c1622",
+  "bgPopup": "#ec0e1926",
+
+  "borderSubtle": "#22b8d4f0",
+  "borderNormal": "#3ab8d4f0",
+  "borderFocus": "#968ab8e0",
+  "borderCurrentLine": "#16b8d4f0",
+
+  "textPrimary": "#e4edf5",
+  "textSecondary": "#b0c3d4",
+  "textMuted": "#89a1b6",
+  "textDisabled": "#596e82",
+  "textBright": "#f4f8fc",
+
+  "accent": "#8ab8e0",
+  "accentHover": "#b2d2ee",
+  "accentActive": "#5f8db8",
+  "accentMuted": "#2e8ab8e0",
+  "terminalPrompt": "#99c4b0",
+
+  "success": "#7ec296",
+  "warning": "#d8d1be",
+  "error": "#d98f9a",
+  "info": "#9ac4eb",
+
+  "synKeyword": "#9ac4eb",
+  "synFunction": "#c2dcf2",
+  "synString": "#7ec296",
+  "synNumber": "#d6e0c2",
+  "synComment": "#8fa6ba",
+  "synType": "#8ec7ba",
+  "synCurrentLine": "#18b8d4f0",
+  "synSelection": "#4c436f9c",
+
+  "editorLineNumberForeground": "#889fb3",
+  "editorLineNumberActiveForeground": "#eef4fa",
+  "editorIndentGuideBackground": "#20b8d4f0",
+  "editorIndentGuideActiveBackground": "#4ab8d4f0",
+
+  "background": "#00000000",
+  "foreground": "#e4edf5",
+  "syntax": {
+    "keywords": "#9ac4eb",
+    "functions": "#c2dcf2",
+    "strings": "#7ec296",
+    "numbers": "#d6e0c2",
+    "comments": "#8fa6ba",
+    "types": "#8ec7ba",
+    "properties": "#bdd4e6",
+    "variables": "#e4edf5",
+    "operators": "#b4c9db",
+    "preprocessor": "#cfa2b4",
+    "paren": "#c4d6e6",
+    "bracket": "#9ab8d4",
+    "brace": "#d0dae3",
+    "angle": "#75b88f",
+    "semicolon": "#879db0",
+    "colon": "#a8bccf",
+    "current_line": "#18b8d4f0",
+    "selection": "#4c436f9c"
+  },
+
+  "windowBackdrop": {
+    "enabled": true,
+    "blur": 0.42,
+    "tint": "#101f30"
+  },
+
+  "chrome": {
+    "windowBorderVisible": true,
+    "windowBorderColor": "#30b8d4f0"
+  },
+
+  "visuals": {
+    "fallbackColor": "#132232",
+    "baseGradients": [
+      {
+        "id": "midnightSky",
+        "type": "linear",
+        "orientation": "vertical",
+        "opacity": 1.0,
+        "stops": [
+          { "position": 0.0, "color": "#ff6a8fb3" },
+          { "position": 0.45, "color": "#ff2f4c69" },
+          { "position": 1.0, "color": "#ff112024" }
+        ]
+      }
+    ],
+    "layers": [
+      {
+        "id": "midnightMeadowBg",
+        "source": "assets/midnight_meadow/midnight-meadow-bg.png",
+        "anchor": "fill",
+        "fillMode": "preserve-crop",
+        "opacity": 1.0,
+        "z": 0
+      },
+      {
+        "id": "midnightFogMid",
+        "source": "assets/midnight_meadow/meadow-fog.png",
+        "anchor": "center",
+        "widthRatio": 1.32,
+        "heightRatio": 0.42,
+        "xOffsetRatio": 0.0,
+        "yOffsetRatio": -0.04,
+        "fillMode": "stretch",
+        "opacity": 0.28,
+        "z": 1,
+        "motion": {
+          "driftXRatio": 0.08,
+          "driftYRatio": 0.012,
+          "durationMs": 22000,
+          "opacityMin": 0.16,
+          "opacityMax": 0.34,
+          "pulseDurationMs": 15000
+        }
+      },
+      {
+        "id": "midnightFogLow",
+        "source": "assets/midnight_meadow/meadow-fog.png",
+        "anchor": "bottom-left",
+        "widthRatio": 1.32,
+        "heightRatio": 0.28,
+        "xOffsetRatio": -0.16,
+        "yOffsetRatio": -0.02,
+        "fillMode": "stretch",
+        "opacity": 0.22,
+        "z": 2,
+        "motion": {
+          "driftXRatio": -0.09,
+          "driftYRatio": 0.01,
+          "durationMs": 19000,
+          "opacityMin": 0.12,
+          "opacityMax": 0.28,
+          "pulseDurationMs": 13000
+        }
+      }
+    ],
+    "overlays": {
+      "grain": {
+        "enabled": true,
+        "source": "assets/midnight_meadow/meadow-grain.png",
+        "opacity": 0.032,
+        "tile": true
+      },
+      "vignette": {
+        "enabled": true,
+        "opacity": 0.28,
+        "color": "#08121e"
+      }
+    },
+    "effects": {
+      "blur": {
+        "enabled": false,
+        "amount": 0.0
+      }
+    },
+    "particles": {
+      "enabled": true,
+      "type": "motes",
+      "count": 14,
+      "color": "#d8e9f8",
+      "minSize": 1.4,
+      "maxSize": 3.0,
+      "minOpacity": 0.16,
+      "maxOpacity": 0.42,
+      "minDurationMs": 16000,
+      "maxDurationMs": 28000,
+      "driftX": 32,
+      "swayX": 14,
+      "seed": 8821
+    }
+  }
+}

@@ -12,7 +12,7 @@ import re
 import json
 import collections
 
-DEFAULT_THEME = "obsidian"
+DEFAULT_THEME = "glass"
 _STATIC_LANG_REGEXES = {}
 
 def load_themes():
@@ -34,25 +34,36 @@ def load_themes():
                     with open(fpath, "r", encoding="utf-8") as f:
                         data = json.load(f)
                     tid = str(data.get("id", os.path.splitext(fname)[0])).lower()
+                    syn = data.get("syntax") if isinstance(data.get("syntax"), dict) else {}
+                    def _pick(*keys, default=None):
+                        for k in keys:
+                            if k in syn and syn[k]:
+                                return syn[k]
+                            if k in data and data[k]:
+                                return data[k]
+                        return default
+
                     theme_entry = {
-                        "background": data.get("background", data.get("bgEditor", "#12141a")),
-                        "foreground": data.get("foreground", data.get("textPrimary", "#e8ecf4")),
-                        "keywords": data.get("keywords", data.get("synKeyword", "#c678dd")),
-                        "functions": data.get("functions", data.get("synFunction", "#61afef")),
-                        "strings": data.get("strings", data.get("synString", "#98c379")),
-                        "numbers": data.get("numbers", data.get("synNumber", "#d19a66")),
-                        "comments": data.get("comments", data.get("synComment", "#5c6478")),
-                        "types": data.get("types", data.get("synType", "#e5c07b")),
-                        "operators": data.get("operators", data.get("accent", "#56b6c2")),
-                        "preprocessor": data.get("preprocessor", data.get("error", "#e06c75")),
-                        "paren": data.get("paren", "#ffd700"),
-                        "bracket": data.get("bracket", "#da70d6"),
-                        "brace": data.get("brace", "#179fff"),
-                        "angle": data.get("angle", "#4ec9b0"),
-                        "semicolon": data.get("semicolon", "#e5c07b"),
-                        "colon": data.get("colon", "#f97583"),
-                        "current_line": data.get("current_line", data.get("synCurrentLine", "#181b24")),
-                        "selection": data.get("selection", data.get("synSelection", "#264f78"))
+                        "background": _pick("background", "bgEditor", default="#12141a"),
+                        "foreground": _pick("foreground", "textPrimary", default="#e8ecf4"),
+                        "keywords": _pick("keywords", "synKeyword", default="#c678dd"),
+                        "functions": _pick("functions", "synFunction", default="#61afef"),
+                        "strings": _pick("strings", "synString", default="#98c379"),
+                        "numbers": _pick("numbers", "synNumber", default="#d19a66"),
+                        "comments": _pick("comments", "synComment", default="#5c6478"),
+                        "types": _pick("types", "synType", default="#e5c07b"),
+                        "properties": _pick("properties", "synProperty"),
+                        "variables": _pick("variables", "synVariable"),
+                        "operators": _pick("operators", "accent", default="#56b6c2"),
+                        "preprocessor": _pick("preprocessor", "error", default="#e06c75"),
+                        "paren": _pick("paren", default="#ffd700"),
+                        "bracket": _pick("bracket", default="#da70d6"),
+                        "brace": _pick("brace", default="#179fff"),
+                        "angle": _pick("angle", default="#4ec9b0"),
+                        "semicolon": _pick("semicolon", default="#e5c07b"),
+                        "colon": _pick("colon", default="#f97583"),
+                        "current_line": _pick("current_line", "synCurrentLine", default="#181b24"),
+                        "selection": _pick("selection", "synSelection", default="#264f78")
                     }
                     themes[tid] = theme_entry
                 except Exception as err:
@@ -296,11 +307,15 @@ class MultiLanguageHighlighter(QSyntaxHighlighter):
         self.formats["colon"] = make_fmt(t.get("colon", "#f97583"))
 
     def set_theme(self, theme_name):
-        normalized = theme_name.lower()
-        if normalized in THEMES and normalized != self.theme_name:
-            self.theme_name = normalized
-            self.current_theme = THEMES[normalized]
+        normalized = (theme_name or DEFAULT_THEME).lower().strip()
+        if normalized not in THEMES:
+            reload_themes()
+        target = normalized if normalized in THEMES else DEFAULT_THEME
+        if target != self.theme_name or self.current_theme is not THEMES.get(target):
+            self.theme_name = target
+            self.current_theme = THEMES[target]
             self._init_formats()
+            self.formatted_blocks.clear()
             if self.document():
                 self.rehighlight()
 

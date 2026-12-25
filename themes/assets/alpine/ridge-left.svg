@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 220" preserveAspectRatio="xMinYMax slice">
+  <defs>
+    <linearGradient id="spurShade" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#05070a" stop-opacity="0.78"/>
+      <stop offset="65%" stop-color="#0b0e13" stop-opacity="0.42"/>
+      <stop offset="100%" stop-color="#131820" stop-opacity="0.0"/>
+    </linearGradient>
+  </defs>
+  <path d="M0,220 L0,48 Q42,60 76,84 Q122,92 158,124 Q220,136 276,172 Q358,196 446,220 Z" fill="url(#spurShade)"/>
+</svg>

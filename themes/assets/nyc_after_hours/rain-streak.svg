@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 96">
+  <defs>
+    <linearGradient id="rainG" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#a8d8f0" stop-opacity="0.0"/>
+      <stop offset="45%" stop-color="#bfe4f7" stop-opacity="0.52"/>
+      <stop offset="88%" stop-color="#e3f4fc" stop-opacity="0.92"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.0"/>
+    </linearGradient>
+  </defs>
+  <line x1="7" y1="2" x2="5" y2="94" stroke="url(#rainG)" stroke-width="1.35" stroke-linecap="round"/>
+</svg>

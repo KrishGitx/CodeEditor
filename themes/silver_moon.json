@@ -1,0 +1,223 @@
+{
+  "id": "silver_moon",
+  "name": "Silver Moon / Pampas",
+  "type": "dark",
+  "category": "theme",
+  "color": "#26475c",
+  "palette": [
+    "#1c3647",
+    "#4b7c96",
+    "#e6e2d8"
+  ],
+
+  "bgRoot": "#00000000",
+  "bgHeader": "#6c132836",
+  "bgPanel": "#42112430",
+  "bgEditor": "#88122633",
+  "bgSidebar": "#66112430",
+  "bgTerminal": "#800e1e29",
+  "bgSurface": "#32203e52",
+  "bgSurfaceHover": "#22c4dce8",
+  "bgSurfaceActive": "#30c4dce8",
+  "bgSelected": "#3846748e",
+  "bgInput": "#58112430",
+  "bgPopup": "#ec132734",
+
+  "borderSubtle": "#22d0e2ed",
+  "borderNormal": "#38d0e2ed",
+  "borderFocus": "#96dfd9cc",
+  "borderCurrentLine": "#16d0e2ed",
+
+  "textPrimary": "#e6eef2",
+  "textSecondary": "#b3c5cf",
+  "textMuted": "#889fae",
+  "textDisabled": "#586e7d",
+  "textBright": "#f7fafc",
+
+  "accent": "#d9d4c7",
+  "accentHover": "#f0ece2",
+  "accentActive": "#afa99a",
+  "accentMuted": "#2cd9d4c7",
+  "terminalPrompt": "#a8d2e6",
+
+  "success": "#9ec4b5",
+  "warning": "#e3d6b8",
+  "error": "#d99aa0",
+  "info": "#9fc8de",
+
+  "synKeyword": "#e8e2d3",
+  "synFunction": "#a6d2e8",
+  "synString": "#b4cfc2",
+  "synNumber": "#dfd2b4",
+  "synComment": "#8ca2b0",
+  "synType": "#c8dae3",
+  "synCurrentLine": "#18d0e2ed",
+  "synSelection": "#4c46748e",
+
+  "editorLineNumberForeground": "#8098a8",
+  "editorLineNumberActiveForeground": "#f4f7f9",
+  "editorIndentGuideBackground": "#20d0e2ed",
+  "editorIndentGuideActiveBackground": "#4ad0e2ed",
+
+  "background": "#00000000",
+  "foreground": "#e6eef2",
+  "syntax": {
+    "keywords": "#e8e2d3",
+    "functions": "#a6d2e8",
+    "strings": "#b4cfc2",
+    "numbers": "#dfd2b4",
+    "comments": "#8ca2b0",
+    "types": "#c8dae3",
+    "properties": "#bcd0db",
+    "variables": "#e6eef2",
+    "operators": "#b7c8d2",
+    "preprocessor": "#d6bdc0",
+    "paren": "#c7d6de",
+    "bracket": "#9ebece",
+    "brace": "#e0dbd0",
+    "angle": "#9fc2b8",
+    "semicolon": "#879ba8",
+    "colon": "#a8bcc7",
+    "current_line": "#18d0e2ed",
+    "selection": "#4c46748e"
+  },
+
+  "windowBackdrop": {
+    "enabled": true,
+    "blur": 0.42,
+    "tint": "#173142"
+  },
+
+  "chrome": {
+    "windowBorderVisible": true,
+    "windowBorderColor": "#30d0e2ed"
+  },
+
+  "visuals": {
+    "fallbackColor": "#1b3444",
+    "baseGradients": [
+      {
+        "id": "twilightSky",
+        "type": "linear",
+        "orientation": "vertical",
+        "opacity": 1.0,
+        "stops": [
+          { "position": 0.0, "color": "#ff234a61" },
+          { "position": 0.34, "color": "#ff3a6c85" },
+          { "position": 0.68, "color": "#ff54879f" },
+          { "position": 1.0, "color": "#ff1d3847" }
+        ]
+      },
+      {
+        "id": "moonHaloGlow",
+        "type": "radial",
+        "centerX": 0.72,
+        "centerY": 0.34,
+        "radius": 0.46,
+        "opacity": 0.56,
+        "stops": [
+          { "position": 0.0, "color": "#c8f0ece2" },
+          { "position": 0.32, "color": "#5cb8ccd8" },
+          { "position": 0.72, "color": "#1a4a768c" },
+          { "position": 1.0, "color": "#00000000" }
+        ]
+      }
+    ],
+    "layers": [
+      {
+        "id": "silverMoonBg",
+        "source": "assets/silver_moon/silver-moon-bg.png",
+        "anchor": "fill",
+        "fillMode": "preserve-crop",
+        "opacity": 1.0,
+        "z": 0
+      },
+      {
+        "id": "moonMist",
+        "source": "assets/silver_moon/moon-mist.png",
+        "anchor": "center",
+        "widthRatio": 1.32,
+        "heightRatio": 0.44,
+        "xOffsetRatio": 0.0,
+        "yOffsetRatio": -0.06,
+        "fillMode": "stretch",
+        "opacity": 0.32,
+        "z": 1,
+        "motion": {
+          "driftXRatio": 0.08,
+          "driftYRatio": 0.01,
+          "durationMs": 22000,
+          "opacityMin": 0.18,
+          "opacityMax": 0.40,
+          "pulseDurationMs": 14000
+        }
+      },
+      {
+        "id": "silverPampasFg",
+        "source": "assets/silver_moon/silver-pampas-fg.png",
+        "anchor": "bottom-fill",
+        "heightRatio": 0.38,
+        "fillMode": "preserve-crop",
+        "opacity": 0.98,
+        "z": 2
+      },
+      {
+        "id": "lowFieldMist",
+        "source": "assets/silver_moon/moon-mist.png",
+        "anchor": "bottom-left",
+        "widthRatio": 1.32,
+        "heightRatio": 0.24,
+        "xOffsetRatio": -0.16,
+        "yOffsetRatio": -0.04,
+        "fillMode": "stretch",
+        "opacity": 0.24,
+        "z": 3,
+        "motion": {
+          "driftXRatio": -0.07,
+          "driftYRatio": 0.008,
+          "durationMs": 19000,
+          "opacityMin": 0.14,
+          "opacityMax": 0.30,
+          "pulseDurationMs": 13000
+        }
+      }
+    ],
+    "overlays": {
+      "grain": {
+        "enabled": true,
+        "source": "assets/silver_moon/moon-grain.png",
+        "opacity": 0.030,
+        "tile": true
+      },
+      "vignette": {
+        "enabled": true,
+        "opacity": 0.22,
+        "color": "#0d1f2b"
+      }
+    },
+    "effects": {
+      "blur": {
+        "enabled": false,
+        "amount": 0.0
+      }
+    },
+    "particles": {
+      "enabled": true,
+      "type": "fluff",
+      "count": 20,
+      "color": "#eef1f2",
+      "minSize": 1.6,
+      "maxSize": 3.8,
+      "minOpacity": 0.22,
+      "maxOpacity": 0.60,
+      "highlightEvery": 5,
+      "highlightOpacity": 0.78,
+      "minDurationMs": 14000,
+      "maxDurationMs": 26000,
+      "driftX": 140,
+      "swayX": 26,
+      "halo": true,
+      "seed": 6071
+    }
+  }
+}

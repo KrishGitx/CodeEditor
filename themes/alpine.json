@@ -1,0 +1,293 @@
+{
+  "id": "alpine",
+  "name": "Alpine Snowfall",
+  "type": "dark",
+  "category": "theme",
+  "color": "#0b0e13",
+  "palette": [
+    "#080a0e",
+    "#2e3642",
+    "#d6dfea"
+  ],
+
+  "bgRoot": "#00000000",
+  "bgHeader": "#68090c10",
+  "bgPanel": "#3e090c10",
+  "bgEditor": "#940a0d12",
+  "bgSidebar": "#62090c11",
+  "bgTerminal": "#78080a0e",
+  "bgSurface": "#2e12161d",
+  "bgSurfaceHover": "#1adce6f2",
+  "bgSurfaceActive": "#28dce6f2",
+  "bgSelected": "#329ab2ca",
+  "bgInput": "#52090c11",
+  "bgPopup": "#e80e1117",
+
+  "borderSubtle": "#1ee2e8f0",
+  "borderNormal": "#34e2e8f0",
+  "borderFocus": "#8fd0e0f0",
+  "borderCurrentLine": "#14e5ecf5",
+
+  "textPrimary": "#dde3ec",
+  "textSecondary": "#a2adbd",
+  "textMuted": "#727d8e",
+  "textDisabled": "#4e5766",
+  "textBright": "#f1f5f9",
+
+  "accent": "#b7cbe0",
+  "accentHover": "#d6e3f2",
+  "accentActive": "#89a3bd",
+  "accentMuted": "#2cb7cbe0",
+  "terminalPrompt": "#b7cbe0",
+
+  "success": "#9ec2b2",
+  "warning": "#d2c3a4",
+  "error": "#cf9aa0",
+  "info": "#9fc0dc",
+
+  "synKeyword": "#e6eef8",
+  "synFunction": "#a6d0f2",
+  "synString": "#a8cfc0",
+  "synNumber": "#d4c7b7",
+  "synComment": "#7e8b9e",
+  "synType": "#c8d9e8",
+  "synCurrentLine": "#16dce6f2",
+  "synSelection": "#4c6e88a6",
+
+  "editorLineNumberForeground": "#6f7b8d",
+  "editorLineNumberActiveForeground": "#edf2f7",
+  "editorIndentGuideBackground": "#20dce6f2",
+  "editorIndentGuideActiveBackground": "#48dce6f2",
+
+  "background": "#00000000",
+  "foreground": "#dde3ec",
+  "keywords": "#e6eef8",
+  "functions": "#a6d0f2",
+  "strings": "#a8cfc0",
+  "numbers": "#d4c7b7",
+  "comments": "#7e8b9e",
+  "types": "#c8d9e8",
+  "properties": "#b4c6d9",
+  "variables": "#cfd9e6",
+  "operators": "#b7c3d3",
+  "preprocessor": "#cfb9c1",
+  "paren": "#c7d3e2",
+  "bracket": "#9eb7d0",
+  "brace": "#d2d9e2",
+  "angle": "#9fbdb2",
+  "semicolon": "#8e99aa",
+  "colon": "#aeb9c9",
+  "current_line": "#15dce6f2",
+  "selection": "#486e88a6",
+
+  "windowBackdrop": {
+    "enabled": true,
+    "blur": 0.42,
+    "tint": "#090c11"
+  },
+
+  "chrome": {
+    "windowBorderVisible": true,
+    "windowBorderColor": "#2ee2e8f0"
+  },
+
+  "visuals": {
+    "fallbackColor": "#080b10",
+    "baseGradients": [
+      {
+        "id": "atmosphericVignette",
+        "type": "linear",
+        "orientation": "vertical",
+        "opacity": 1.0,
+        "stops": [
+          { "position": 0.0, "color": "#d4080a0e" },
+          { "position": 0.36, "color": "#8c0b0e14" },
+          { "position": 0.68, "color": "#960a0d12" },
+          { "position": 1.0, "color": "#de06080b" }
+        ]
+      },
+      {
+        "id": "chasmGlow",
+        "type": "radial",
+        "centerX": 0.50,
+        "centerY": 0.20,
+        "radius": 0.44,
+        "opacity": 0.26,
+        "stops": [
+          { "position": 0.0, "color": "#a8dce6f2" },
+          { "position": 0.36, "color": "#3ca2b0c2" },
+          { "position": 0.72, "color": "#104c5562" },
+          { "position": 1.0, "color": "#00000000" }
+        ]
+      }
+    ],
+    "layers": [
+      {
+        "id": "farSilhouetteSvg",
+        "source": "assets/alpine/mountains-far.svg",
+        "anchor": "bottom-fill",
+        "heightRatio": 0.52,
+        "yOffsetRatio": -0.02,
+        "fillMode": "stretch",
+        "opacity": 0.45
+      },
+      {
+        "id": "valleyFar",
+        "source": "assets/alpine/valley-far.png",
+        "anchor": "bottom-center",
+        "widthRatio": 0.74,
+        "heightRatio": 0.56,
+        "fillMode": "preserve-fit",
+        "opacity": 0.78
+      },
+      {
+        "id": "chasmMist",
+        "source": "assets/alpine/mist-veil.png",
+        "anchor": "top-center",
+        "widthRatio": 0.96,
+        "heightRatio": 0.72,
+        "yOffsetRatio": -0.02,
+        "fillMode": "preserve-fit",
+        "opacity": 0.64,
+        "motion": {
+          "driftXRatio": 0.11,
+          "driftYRatio": 0.025,
+          "durationMs": 12000,
+          "opacityMin": 0.48,
+          "opacityMax": 0.74,
+          "pulseDurationMs": 9000
+        }
+      },
+      {
+        "id": "cliffLeft",
+        "source": "assets/alpine/cliff-left.png",
+        "anchor": "top-left",
+        "widthRatio": 0.45,
+        "heightRatio": 0.95,
+        "fillMode": "preserve-crop",
+        "opacity": 0.80
+      },
+      {
+        "id": "cliffRight",
+        "source": "assets/alpine/cliff-right.png",
+        "anchor": "top-right",
+        "widthRatio": 0.45,
+        "heightRatio": 0.95,
+        "fillMode": "preserve-crop",
+        "opacity": 0.84
+      },
+      {
+        "id": "ridgeLeftFg",
+        "source": "assets/alpine/ridge-left-fg.png",
+        "anchor": "bottom-left",
+        "widthRatio": 0.56,
+        "heightRatio": 0.56,
+        "fillMode": "preserve-fit",
+        "opacity": 0.76
+      },
+      {
+        "id": "ridgeRightFg",
+        "source": "assets/alpine/ridge-right-fg.png",
+        "anchor": "bottom-right",
+        "widthRatio": 0.56,
+        "heightRatio": 0.56,
+        "fillMode": "preserve-fit",
+        "opacity": 0.76
+      },
+      {
+        "id": "midCrestSvg",
+        "source": "assets/alpine/mountains-mid.svg",
+        "anchor": "bottom-fill",
+        "heightRatio": 0.34,
+        "fillMode": "stretch",
+        "opacity": 0.62
+      },
+      {
+        "id": "leftSpurSvg",
+        "source": "assets/alpine/ridge-left.svg",
+        "anchor": "bottom-left",
+        "widthRatio": 0.38,
+        "heightRatio": 0.24,
+        "fillMode": "preserve-fit",
+        "opacity": 0.68
+      },
+      {
+        "id": "midMist",
+        "source": "assets/alpine/fog-band.png",
+        "anchor": "bottom-left",
+        "widthRatio": 1.32,
+        "heightRatio": 0.42,
+        "xOffsetRatio": -0.16,
+        "yOffsetRatio": -0.18,
+        "fillMode": "stretch",
+        "opacity": 0.48,
+        "motion": {
+          "driftXRatio": -0.12,
+          "driftYRatio": 0.018,
+          "durationMs": 14000,
+          "opacityMin": 0.36,
+          "opacityMax": 0.62,
+          "pulseDurationMs": 10000
+        }
+      },
+      {
+        "id": "lowerFog",
+        "source": "assets/alpine/fog-band.png",
+        "anchor": "bottom-left",
+        "widthRatio": 1.32,
+        "heightRatio": 0.36,
+        "xOffsetRatio": -0.16,
+        "yOffsetRatio": -0.01,
+        "fillMode": "stretch",
+        "opacity": 0.62,
+        "motion": {
+          "driftXRatio": 0.12,
+          "driftYRatio": 0.015,
+          "durationMs": 11000,
+          "opacityMin": 0.48,
+          "opacityMax": 0.74,
+          "pulseDurationMs": 8500
+        }
+      }
+    ],
+    "overlays": {
+      "grain": {
+        "enabled": true,
+        "source": "assets/alpine/ink-grain.png",
+        "opacity": 0.055,
+        "tile": true
+      },
+      "hatch": {
+        "enabled": true,
+        "source": "assets/alpine/ink-hatch.png",
+        "opacity": 0.032,
+        "tile": true
+      },
+      "vignette": {
+        "enabled": true,
+        "opacity": 0.36,
+        "color": "#05070a"
+      }
+    },
+    "effects": {
+      "blur": {
+        "enabled": false,
+        "amount": 0.0
+      }
+    },
+    "particles": {
+      "enabled": true,
+      "type": "snow",
+      "count": 34,
+      "color": "#e6edf5",
+      "minSize": 1.4,
+      "maxSize": 3.8,
+      "minOpacity": 0.16,
+      "maxOpacity": 0.56,
+      "minDurationMs": 12000,
+      "maxDurationMs": 24000,
+      "driftX": 38,
+      "swayX": 13
+    }
+  }
+}

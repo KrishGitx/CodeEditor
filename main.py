@@ -601,13 +601,15 @@ class EditorBackend(DiagnosticsMixin, QObject):
                 self.tab_highlighters = {}
 
             newly_attached = doc_id not in self.tab_highlighters
+            active_theme = self._get_active_theme_name()
             if newly_attached:
-                hl = MultiLanguageHighlighter(None)
+                hl = MultiLanguageHighlighter(None, theme_name=active_theme)
                 initial_path = self.current_file or file_path or "main.py"
                 hl.attach_document_incremental(doc, initial_path, explicit_lang=lang)
                 self.tab_highlighters[doc_id] = hl
 
             self.highlighter = self.tab_highlighters[doc_id]
+            self.highlighter.set_theme(active_theme)
             if not newly_attached:
                 self.highlighter.set_language_for_file(self.current_file or file_path, explicit_lang=lang, force_rehighlight=True)
             self.currentLanguageChanged.emit(self.highlighter.language)
@@ -911,11 +913,13 @@ class EditorBackend(DiagnosticsMixin, QObject):
             if not hasattr(self, "sec_tab_highlighters"):
                 self.sec_tab_highlighters = {}
             initial_path = self.sec_current_file or self.current_file or "main.py"
+            active_theme = self._get_active_theme_name()
             if doc_id not in self.sec_tab_highlighters:
-                hl = MultiLanguageHighlighter(doc)
+                hl = MultiLanguageHighlighter(doc, theme_name=active_theme)
                 hl.set_language_for_file(initial_path)
                 self.sec_tab_highlighters[doc_id] = hl
             self.sec_highlighter = self.sec_tab_highlighters[doc_id]
+            self.sec_highlighter.set_theme(active_theme)
 
     @Slot(str)
     def set_secondary_file(self, file_path):
@@ -923,7 +927,7 @@ class EditorBackend(DiagnosticsMixin, QObject):
         if self.sec_highlighter:
             self.sec_highlighter.set_language_for_file(file_path)
 
-    def apply_window_glass_mode(self, enabled: bool):
+    def apply_window_glass_mode(self, enabled: bool, blur_level: float = 0.46, tint_rgb: int = 0x141722):
         """Enables/disables Windows Desktop Visible glass with Glossiness = 0.7."""
         if sys.platform != "win32" or not hasattr(self, "_main_hwnd") or not self._main_hwnd:
             return
@@ -978,12 +982,12 @@ class EditorBackend(DiagnosticsMixin, QObject):
             ctypes.windll.dwmapi.DwmSetWindowAttribute(
                 self._main_hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ctypes.byref(dark), ctypes.sizeof(dark)
             )
-            self.set_glass_blur(0.46)
+            self.set_glass_blur(blur_level, tint_rgb)
         except Exception as e:
             print("[GlassMode] Exception updating window glass mode:", e)
 
     @Slot(float)
-    def set_glass_blur(self, blur_level: float):
+    def set_glass_blur(self, blur_level: float, tint_rgb: int = 0x141722):
         """Dynamically adjusts the Windows DWM blur intensity and accent state."""
         if sys.platform != "win32" or not hasattr(self, "_main_hwnd") or not self._main_hwnd:
             return
@@ -1004,6 +1008,7 @@ class EditorBackend(DiagnosticsMixin, QObject):
                 ]
 
             blur_clamped = max(0.0, min(1.0, float(blur_level)))
+            tint_masked = int(tint_rgb) & 0xFFFFFF
             policy = ACCENT_POLICY()
             policy.AccentFlags = 2
 
@@ -1011,17 +1016,17 @@ class EditorBackend(DiagnosticsMixin, QObject):
                 # Clear transparent glass, minimal blur
                 policy.AccentState = 2  # ACCENT_ENABLE_TRANSPARENTGRADIENT
                 alpha = int(blur_clamped * 100)
-                policy.GradientColor = int((alpha << 24) | 0x141722)
+                policy.GradientColor = int((alpha << 24) | tint_masked)
             elif blur_clamped < 0.45:
                 # DWM Standard Aero Blur
                 policy.AccentState = 3  # ACCENT_ENABLE_BLURBEHIND
                 alpha = int(blur_clamped * 140)
-                policy.GradientColor = int((alpha << 24) | 0x141722)
+                policy.GradientColor = int((alpha << 24) | tint_masked)
             else:
                 # Windows 11 Acrylic Blur
                 policy.AccentState = 4  # ACCENT_ENABLE_ACRYLICBLURBEHIND
                 alpha = int(0x18 + (blur_clamped * 0x60))
-                policy.GradientColor = int((alpha << 24) | 0x141722)
+                policy.GradientColor = int((alpha << 24) | tint_masked)
 
             data = WINDOWCOMPOSITIONATTRIBDATA()
             data.Attribute = 19  # WCA_ACCENT_POLICY
@@ -1047,14 +1052,75 @@ class EditorBackend(DiagnosticsMixin, QObject):
         except Exception as e:
             print("[GlassMode] Error setting glass blur:", e)
 
+    def _resolve_theme_window_backdrop(self, theme_name: str):
+        tname = (theme_name or "").lower().strip()
+        if tname == "glass":
+            return True, 0.46, 0x141722
+        sb = getattr(self, "settings_backend", None)
+        if sb and hasattr(sb, "get_theme_data"):
+            try:
+                raw = sb.get_theme_data(tname)
+                if raw and raw != "{}":
+                    data = json.loads(raw)
+                    wb = data.get("windowBackdrop")
+                    if isinstance(wb, dict) and wb.get("enabled"):
+                        blur_val = float(wb.get("blur", 0.42))
+                        tint_str = str(wb.get("tint", "")).strip().lstrip("#")
+                        tint_rgb = 0x141722
+                        if len(tint_str) == 6:
+                            try:
+                                # ACCENT_POLICY GradientColor uses ABGR byte order
+                                r = int(tint_str[0:2], 16)
+                                g = int(tint_str[2:4], 16)
+                                b = int(tint_str[4:6], 16)
+                                tint_rgb = (b << 16) | (g << 8) | r
+                            except ValueError:
+                                pass
+                        return True, blur_val, tint_rgb
+                    if str(data.get("id", "")).lower() == "glass":
+                        return True, 0.46, 0x141722
+            except Exception as err:
+                print("[GlassMode] Error reading theme windowBackdrop:", err)
+        return False, 0.46, 0x141722
+
+    def _get_active_theme_name(self) -> str:
+        cached = getattr(self, "_active_theme_name", "")
+        if cached:
+            return cached
+        sb = getattr(self, "settings_backend", None)
+        if sb and hasattr(sb, "get_saved_theme_name"):
+            try:
+                saved = (sb.get_saved_theme_name() or "").lower().strip()
+                if saved:
+                    self._active_theme_name = saved
+                    return saved
+            except Exception:
+                pass
+        return "glass"
+
     @Slot(str)
     def set_theme(self, theme_name):
-        is_glass = (theme_name.lower() == "glass")
-        self.apply_window_glass_mode(is_glass)
+        tname = (theme_name or "").lower().strip()
+        self._active_theme_name = tname
+        is_glass, blur_val, tint_rgb = self._resolve_theme_window_backdrop(tname)
+        self.apply_window_glass_mode(is_glass, blur_val, tint_rgb)
+        seen = set()
+        highlighters = []
+        for attr in ("tab_highlighters", "sec_tab_highlighters"):
+            hl_map = getattr(self, attr, None)
+            if isinstance(hl_map, dict):
+                highlighters.extend(hl_map.values())
         if self.highlighter:
-            self.highlighter.set_theme(theme_name.lower())
+            highlighters.append(self.highlighter)
         if hasattr(self, "sec_highlighter") and self.sec_highlighter:
-            self.sec_highlighter.set_theme(theme_name.lower())
+            highlighters.append(self.sec_highlighter)
+        for hl in highlighters:
+            if hl is not None and id(hl) not in seen:
+                seen.add(id(hl))
+                try:
+                    hl.set_theme(tname)
+                except RuntimeError:
+                    pass
 
     def start_lsp_server(self):
         env = os.environ.copy()
@@ -3124,8 +3190,9 @@ if __name__ == "__main__":
             )
 
             saved_theme = settingsBackend.get_saved_theme_name() if hasattr(settingsBackend, "get_saved_theme_name") else ""
-            if saved_theme and saved_theme.lower() == "glass":
-                backend.apply_window_glass_mode(True)
+            use_backdrop, blur_val, tint_rgb = backend._resolve_theme_window_backdrop(saved_theme)
+            if use_backdrop:
+                backend.apply_window_glass_mode(True, blur_val, tint_rgb)
         except Exception as e:
             print("Native window setup warning:", e)
 

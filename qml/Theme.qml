@@ -16,8 +16,28 @@ QtObject {
         return null;
     }
 
-    property string currentTheme: (typeof settingsBackend !== "undefined" && settingsBackend && settingsBackend.get_saved_theme_name) ? settingsBackend.get_saved_theme_name() : "nord"
+    property string currentTheme: (initialThemeObj && initialThemeObj.id)
+                                  ? String(initialThemeObj.id).toLowerCase()
+                                  : ((typeof settingsBackend !== "undefined" && settingsBackend && settingsBackend.get_saved_theme_name) ? settingsBackend.get_saved_theme_name() : "glass")
     property var availableThemes: []
+
+    // Optional declarative theme capabilities (empty for Glass / simple themes)
+    property int assetRevision: 0
+    property var themeVisuals: (initialThemeObj && initialThemeObj.visuals) ? initialThemeObj.visuals : ({})
+    property var themeChrome: (initialThemeObj && initialThemeObj.chrome) ? initialThemeObj.chrome : ({})
+    property var themeWindowBackdrop: (initialThemeObj && initialThemeObj.windowBackdrop) ? initialThemeObj.windowBackdrop : ({})
+
+    function themeAssetUrl(relPath) {
+        if (!relPath) return "";
+        if (typeof settingsBackend !== "undefined" && settingsBackend && settingsBackend.get_theme_asset_url) {
+            var url = settingsBackend.get_theme_asset_url(root.currentTheme, String(relPath));
+            if (url && root.assetRevision > 0) {
+                return url + (url.indexOf("?") >= 0 ? "&" : "?") + "v=" + root.assetRevision;
+            }
+            return url;
+        }
+        return "";
+    }
 
     function refreshAvailableThemes() {
         if (typeof settingsBackend !== "undefined" && settingsBackend && settingsBackend.get_available_themes) {
@@ -323,7 +343,7 @@ QtObject {
     readonly property alias fontFamily: root.fontFamilyUi
 
     function setTheme(name) {
-        var themeName = (name || "obsidian").toLowerCase().trim();
+        var themeName = (name || "glass").toLowerCase().trim();
         currentTheme = themeName;
 
         var themeData = null;
@@ -339,18 +359,59 @@ QtObject {
         }
 
         if (themeData) {
+            if (themeData.id) {
+                currentTheme = String(themeData.id).toLowerCase().trim();
+            }
             applyThemeData(themeData);
         }
 
         if (typeof backend !== "undefined" && backend && backend.set_theme) {
-            backend.set_theme(themeName);
+            backend.set_theme(currentTheme);
         }
         root.saveSettings();
     }
 
+    function reloadActiveTheme() {
+        root.assetRevision = root.assetRevision + 1;
+        root.refreshAvailableThemes();
+
+        var themeData = null;
+        if (typeof settingsBackend !== "undefined" && settingsBackend && settingsBackend.get_theme_data) {
+            var raw = settingsBackend.get_theme_data(root.currentTheme);
+            if (raw && raw !== "{}") {
+                try {
+                    themeData = JSON.parse(raw);
+                } catch (e) {
+                    console.log("[Theme] Failed to parse reloaded theme JSON:", e);
+                }
+            }
+        }
+
+        if (themeData) {
+            if (themeData.id) {
+                root.currentTheme = String(themeData.id).toLowerCase().trim();
+            }
+            // Clear visuals briefly so Repeater/Loader rebuilds fresh layer delegates & textures
+            root.themeVisuals = ({});
+            root.applyThemeData(themeData);
+        }
+
+        if (typeof backend !== "undefined" && backend && backend.set_theme) {
+            backend.set_theme(root.currentTheme);
+        }
+    }
+
     function applyThemeData(data) {
         if (!data || typeof data !== "object") return;
-        var skipKeys = { "id": true, "name": true, "type": true, "color": true, "currentTheme": true };
+        // Always replace optional declarative capabilities so nothing leaks across theme switches
+        root.themeVisuals = (data.visuals && typeof data.visuals === "object") ? data.visuals : ({});
+        root.themeChrome = (data.chrome && typeof data.chrome === "object") ? data.chrome : ({});
+        root.themeWindowBackdrop = (data.windowBackdrop && typeof data.windowBackdrop === "object") ? data.windowBackdrop : ({});
+
+        var skipKeys = {
+            "id": true, "name": true, "type": true, "color": true, "currentTheme": true,
+            "visuals": true, "chrome": true, "windowBackdrop": true, "palette": true, "category": true
+        };
         for (var key in data) {
             if (skipKeys[key]) continue;
             if (root.hasOwnProperty(key)) {

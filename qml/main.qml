@@ -8,6 +8,7 @@ import QtCore
 
 import "."
 import "components"
+import "components/theme"
 import "ai"
 import "music"
 
@@ -526,6 +527,14 @@ Window {
         radius: 0
         clip: false
 
+        // Optional data-driven atmospheric backdrop layers (inactive for Glass)
+        ThemeBackdropHost {
+            id: themeBackdropHost
+            anchors.fill: parent
+            appTheme: theme
+            z: -1
+        }
+
         // Subtle frosted glass micro-noise filter texture (active in glass theme)
         Image {
             id: glassNoiseOverlay
@@ -536,6 +545,14 @@ Window {
             visible: (typeof theme !== "undefined" && theme && theme.currentTheme === "glass")
             z: 100
             enabled: false
+        }
+
+        // Optional data-driven grain/hatch/vignette overlays (inactive for Glass)
+        ThemeAtmosphereOverlay {
+            id: themeAtmosphereOverlay
+            anchors.fill: parent
+            appTheme: theme
+            z: 100
         }
 
         ColumnLayout {
@@ -956,7 +973,11 @@ Window {
         clip: true
         z: 9999
         enabled: false
-        visible: (typeof theme !== "undefined" && theme && theme.currentTheme === "glass") && !(mainWindow.visibility === Window.Maximized || mainWindow.visibility === Window.FullScreen || (typeof appHeader !== "undefined" && appHeader.isMaximized))
+        visible: (typeof theme !== "undefined" && theme && (theme.currentTheme === "glass" || (theme.themeChrome && theme.themeChrome.windowBorderVisible === true))) && !(mainWindow.visibility === Window.Maximized || mainWindow.visibility === Window.FullScreen || (typeof appHeader !== "undefined" && appHeader.isMaximized))
+
+        readonly property color edgeColor: (typeof theme !== "undefined" && theme && theme.themeChrome && theme.themeChrome.windowBorderColor)
+                                           ? theme.themeChrome.windowBorderColor
+                                           : "#55ffffff"
 
         // Top and side border with rounded top-left and top-right corners
         Rectangle {
@@ -967,7 +988,7 @@ Window {
             color: "transparent"
             radius: 10
             border.width: 1
-            border.color: "#55ffffff"
+            border.color: rootWindowBorderOverlay.edgeColor
         }
 
         // Bottom border (crisp square horizontal edge against taskbar)
@@ -976,7 +997,7 @@ Window {
             anchors.left: parent.left
             anchors.right: parent.right
             height: 1
-            color: "#55ffffff"
+            color: rootWindowBorderOverlay.edgeColor
         }
     }
 
@@ -1486,13 +1507,16 @@ Window {
             editorArea.saveCurrentFile();
         }
         editorArea.saveWorkspaceSession();
+        if (typeof theme !== "undefined" && theme && theme.reloadActiveTheme) {
+            theme.reloadActiveTheme();
+        }
         if (typeof backend !== "undefined" && backend && backend.reload_workspace) {
             backend.reload_workspace();
         }
         if (typeof extensionManager !== "undefined" && extensionManager) {
             extensionManager.reload_extensions();
         }
-        mainWindow.showNotification("Window and workspace reloaded successfully.", "info", "Developer");
+        mainWindow.showNotification("Window, theme, and workspace reloaded successfully.", "info", "Developer");
     }
 
     function runActiveFile() {

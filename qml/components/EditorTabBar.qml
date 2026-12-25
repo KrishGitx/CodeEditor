@@ -129,7 +129,9 @@ Rectangle {
                     id: tabItem
                     height: root.height - 1
                     width: Math.min(190, Math.max(90, tabTitleText.implicitWidth + 46))
-                    color: index === root.activeIndex ? (theme ? theme.bgEditor : "#1e1e1e") : (tabMa.containsMouse ? (theme ? theme.bgSurface : "#252526") : (theme ? theme.bgHeader : "#181818"))
+                    color: index === root.activeIndex
+                           ? (theme ? theme.bgSurfaceActive : "#2a2d2e")
+                           : (tabMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#252526") : "transparent")
 
                     readonly property bool isNonSavableTab: Boolean(model.isSettings || model.languageId === "settings" || model.isExtensionDetails || model.isCustomExtensionTab || model.languageId === "extension" || model.isWebPreview || model.languageId === "webpreview")
                     readonly property bool isDirty: !isNonSavableTab && model.isDirty === true

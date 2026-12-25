@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 320" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="crestLeft" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#07090d" stop-opacity="0.72"/>
+      <stop offset="55%" stop-color="#11161e" stop-opacity="0.46"/>
+      <stop offset="100%" stop-color="#1c222c" stop-opacity="0.0"/>
+    </linearGradient>
+    <linearGradient id="crestRight" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#07090d" stop-opacity="0.72"/>
+      <stop offset="55%" stop-color="#11161e" stop-opacity="0.46"/>
+      <stop offset="100%" stop-color="#1c222c" stop-opacity="0.0"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Subtle dark vignette flanking shoulders anchoring bottom edges -->
+  <path d="M0,320 L0,96 Q68,118 128,158 T268,218 Q364,252 468,298 L540,320 Z" fill="url(#crestLeft)"/>
+  <path d="M1440,320 L900,320 L976,294 Q1084,250 1176,210 T1320,148 Q1382,114 1440,92 Z" fill="url(#crestRight)"/>
+</svg>

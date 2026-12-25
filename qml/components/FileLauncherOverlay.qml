@@ -37,13 +37,23 @@ Item {
         { id: "closeTab",   title: "Close Tab",    subtitle: "Ctrl+W",       icon: "close" }
     ]
 
+    function _refreshBackdrop() {
+        if (!root.blurTargetItem) return;
+        bgCapture.scheduleUpdate();
+        bgUpdateTimer.restart();
+    }
+
     function open() {
         activeTab = "actions";
         actionListView.contentX = 0;
         reloadRecentProjects();
         visible = true;
-        bgCapture.scheduleUpdate();
+        Qt.callLater(root._refreshBackdrop);
         focusScope.forceActiveFocus();
+    }
+
+    Component.onCompleted: {
+        if (visible) Qt.callLater(root._refreshBackdrop);
     }
 
     function close() {
@@ -80,12 +90,29 @@ Item {
         close();
     }
 
+    // Theme-adaptive translucent glass helpers (matching TopMenuPopover)
+    function withAlpha(col, a) {
+        return Qt.rgba(col.r, col.g, col.b, Math.max(0.0, Math.min(1.0, a)));
+    }
+    readonly property color tBase: (appTheme && appTheme.bgPopup) ? appTheme.bgPopup : "#0e1118"
+    readonly property color tSurface: (appTheme && appTheme.bgSurface) ? appTheme.bgSurface : "#141822"
+    readonly property color tAccent: (appTheme && appTheme.accent) ? appTheme.accent : "#38bdf8"
+    readonly property color tBright: (appTheme && appTheme.textBright) ? appTheme.textBright : "#ffffff"
+    readonly property color tPrimary: (appTheme && appTheme.textPrimary) ? appTheme.textPrimary : "#e2e8f0"
+    readonly property color tSecondary: (appTheme && appTheme.textSecondary) ? appTheme.textSecondary : "#94a3b8"
+    readonly property color tMuted: (appTheme && appTheme.textMuted) ? appTheme.textMuted : "#737373"
+    readonly property color tBorderSubtle: (appTheme && appTheme.borderSubtle) ? appTheme.borderSubtle : "#32ffffff"
+    readonly property color tBorderNormal: (appTheme && appTheme.borderNormal) ? appTheme.borderNormal : "#48ffffff"
+    readonly property color tBorderFocus: (appTheme && appTheme.borderFocus) ? appTheme.borderFocus : "#88ffffff"
+
     visible: false
     anchors.fill: parent
     z: 230
 
-    onWidthChanged: if (visible) bgCapture.scheduleUpdate()
-    onHeightChanged: if (visible) bgCapture.scheduleUpdate()
+    onWidthChanged: if (visible && width > 0 && height > 0) bgCapture.scheduleUpdate()
+    onHeightChanged: if (visible && width > 0 && height > 0) bgCapture.scheduleUpdate()
+    onVisibleChanged: if (visible) Qt.callLater(root._refreshBackdrop)
+    onBlurTargetItemChanged: if (visible && blurTargetItem) Qt.callLater(root._refreshBackdrop)
 
     Connections {
         target: typeof settingsBackend !== "undefined" ? settingsBackend : null
@@ -110,13 +137,15 @@ Item {
         onTriggered: bgCapture.scheduleUpdate()
     }
 
-    // 1. Full-Screen Pure Transparent Gaussian Blur (matching ThemeSettingsModal)
+    // 1. Full-Screen Frosted Gaussian Blur Backdrop (matching ThemeSettingsModal)
     ShaderEffectSource {
         id: bgCapture
         anchors.fill: parent
         sourceItem: root.blurTargetItem
-        sourceRect: Qt.rect(0, 0, root.width, root.height)
-        textureSize: Qt.size(Math.max(1, Math.round(root.width * 0.35)), Math.max(1, Math.round(root.height * 0.35)))
+        sourceRect: Qt.rect(0, 0, Math.max(1, root.blurTargetItem ? root.blurTargetItem.width : root.width),
+                                  Math.max(1, root.blurTargetItem ? root.blurTargetItem.height : root.height))
+        textureSize: Qt.size(Math.max(1, Math.round(Math.max(1, root.width) * 0.35)),
+                             Math.max(1, Math.round(Math.max(1, root.height) * 0.35)))
         live: false
         hideSource: false
         visible: root.blurTargetItem !== null
@@ -134,10 +163,63 @@ Item {
         visible: root.blurTargetItem !== null
     }
 
-    // Subtle tinted backdrop over blur (or darker fallback if blurTargetItem is unavailable)
+    // Subtle theme-tinted backdrop over blur (or darker fallback if blurTargetItem is unavailable)
     Rectangle {
         anchors.fill: parent
-        color: root.blurTargetItem !== null ? Qt.rgba(0, 0, 0, 0.38) : Qt.rgba(0, 0, 0, 0.55)
+        color: root.blurTargetItem !== null
+               ? root.withAlpha(root.tBase, 0.34)
+               : root.withAlpha(root.tBase, 0.58)
+    }
+
+    // Soft inner shadow around viewport edges (~12% opacity, zero shader/Canvas overhead)
+    Item {
+        id: innerShadowLayer
+        anchors.fill: parent
+        enabled: false
+        readonly property color shadowColor: Qt.rgba(0, 0, 0, 0.12)
+
+        Rectangle {
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: 48
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: innerShadowLayer.shadowColor }
+                GradientStop { position: 1.0; color: "transparent" }
+            }
+        }
+        Rectangle {
+            anchors.bottom: parent.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: 56
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: "transparent" }
+                GradientStop { position: 1.0; color: innerShadowLayer.shadowColor }
+            }
+        }
+        Rectangle {
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            anchors.left: parent.left
+            width: 48
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0.0; color: innerShadowLayer.shadowColor }
+                GradientStop { position: 1.0; color: "transparent" }
+            }
+        }
+        Rectangle {
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            anchors.right: parent.right
+            width: 48
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0.0; color: "transparent" }
+                GradientStop { position: 1.0; color: innerShadowLayer.shadowColor }
+            }
+        }
     }
 
     // Subtle frosted grain texture using existing noise.png
@@ -218,7 +300,7 @@ Item {
                             width: 1
                             height: 16
                             anchors.verticalCenter: parent.verticalCenter
-                            color: "#45ffffff"
+                            color: root.tBorderNormal
                         }
 
                         Item {
@@ -230,8 +312,8 @@ Item {
                                 anchors.centerIn: parent
                                 text: modelData.label
                                 color: root.activeTab === modelData.id
-                                       ? "#ffffff"
-                                       : (tabMa.containsMouse ? "#e5e5e5" : "#a3a3a3")
+                                       ? root.tBright
+                                       : (tabMa.containsMouse ? root.tPrimary : root.tMuted)
                                 font.pixelSize: 14
                                 font.weight: root.activeTab === modelData.id ? Font.DemiBold : Font.Normal
                                 font.family: appTheme ? appTheme.fontFamilyUi : "Segoe UI"
@@ -245,7 +327,7 @@ Item {
                                 width: root.activeTab === modelData.id ? 20 : 0
                                 height: 2
                                 radius: 1
-                                color: "#ffffff"
+                                color: root.tAccent
                                 Behavior on width { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
                             }
 
@@ -275,7 +357,7 @@ Item {
                 Text {
                     anchors.centerIn: parent
                     text: "×"
-                    color: closeBtnMa.containsMouse ? "#ffffff" : "#d4d4d4"
+                    color: closeBtnMa.containsMouse ? root.tBright : root.tSecondary
                     font.pixelSize: 22
                     font.weight: Font.Light
                     Behavior on color { ColorAnimation { duration: 140 } }
@@ -315,7 +397,7 @@ Item {
                 Text {
                     anchors.centerIn: parent
                     text: "‹"
-                    color: "#ffffff"
+                    color: root.tBright
                     font.pixelSize: 34
                     font.weight: Font.Light
                 }
@@ -368,24 +450,57 @@ Item {
                             anchors.centerIn: parent
                             radius: 14
                             clip: true
-                            color: cardMa.containsMouse
-                                   ? Qt.rgba(0.15, 0.15, 0.15, 0.78)
-                                   : Qt.rgba(0.08, 0.08, 0.08, 0.62)
+                            color: "transparent"
                             border.color: cardMa.containsMouse
-                                          ? "#78ffffff"
-                                          : "#26ffffff"
+                                          ? root.tBorderFocus
+                                          : root.tBorderSubtle
                             border.width: cardMa.containsMouse ? 1.5 : 1
                             scale: cardMa.pressed ? 0.96 : (cardMa.containsMouse ? 1.03 : 1.0)
 
                             Behavior on scale { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
-                            Behavior on color { ColorAnimation { duration: 130 } }
+                            Behavior on border.color { ColorAnimation { duration: 130 } }
+
+                            // Theme-adaptive translucent vertical glass gradient
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: actionCard.radius
+                                gradient: Gradient {
+                                    GradientStop { position: 0.0; color: root.withAlpha(root.tSurface, cardMa.containsMouse ? 0.80 : 0.66) }
+                                    GradientStop { position: 0.55; color: root.withAlpha(root.tBase, cardMa.containsMouse ? 0.72 : 0.58) }
+                                    GradientStop { position: 1.0; color: root.withAlpha(root.tBase, cardMa.containsMouse ? 0.86 : 0.72) }
+                                }
+                            }
+
+                            // Subtle horizontal accent sheen
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: actionCard.radius
+                                gradient: Gradient {
+                                    orientation: Gradient.Horizontal
+                                    GradientStop { position: 0.0; color: root.withAlpha(root.tAccent, cardMa.containsMouse ? 0.14 : 0.04) }
+                                    GradientStop { position: 0.5; color: "transparent" }
+                                    GradientStop { position: 1.0; color: root.withAlpha(root.tAccent, cardMa.containsMouse ? 0.10 : 0.03) }
+                                }
+                            }
+
+                            // Top specular rim highlight
+                            Rectangle {
+                                anchors.top: parent.top
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.leftMargin: 12
+                                anchors.rightMargin: 12
+                                anchors.topMargin: 1
+                                height: 1
+                                color: root.withAlpha(root.tBright, cardMa.containsMouse ? 0.24 : 0.12)
+                            }
 
                             // Subtle grain inside each card
                             Image {
                                 anchors.fill: parent
                                 source: Qt.resolvedUrl("../noise.png")
                                 fillMode: Image.Tile
-                                opacity: cardMa.containsMouse ? 0.09 : 0.06
+                                opacity: cardMa.containsMouse ? 0.07 : 0.048
                                 enabled: false
                             }
 
@@ -400,15 +515,21 @@ Item {
                                     width: 64
                                     height: 64
                                     radius: 16
-                                    color: cardMa.containsMouse ? "#24ffffff" : "#12ffffff"
-                                    border.color: cardMa.containsMouse ? "#55ffffff" : "#22ffffff"
+                                    color: cardMa.containsMouse
+                                           ? root.withAlpha(root.tAccent, 0.20)
+                                           : root.withAlpha(root.tBright, 0.08)
+                                    border.color: cardMa.containsMouse
+                                                  ? root.tBorderFocus
+                                                  : root.tBorderSubtle
                                     border.width: 1
+
+                                    Behavior on color { ColorAnimation { duration: 130 } }
 
                                     VectorIcon {
                                         anchors.centerIn: parent
                                         name: modelData.icon
                                         size: 28
-                                        color: cardMa.containsMouse ? "#ffffff" : "#d4d4d8"
+                                        color: cardMa.containsMouse ? root.tBright : root.tPrimary
                                     }
                                 }
 
@@ -419,7 +540,7 @@ Item {
                                     Text {
                                         Layout.alignment: Qt.AlignHCenter
                                         text: modelData.title
-                                        color: "#ffffff"
+                                        color: cardMa.containsMouse ? root.tBright : root.tPrimary
                                         font.pixelSize: 13
                                         font.weight: Font.DemiBold
                                         font.family: appTheme ? appTheme.fontFamilyUi : "Segoe UI"
@@ -429,7 +550,7 @@ Item {
                                     Text {
                                         Layout.alignment: Qt.AlignHCenter
                                         text: modelData.subtitle
-                                        color: cardMa.containsMouse ? "#d4d4d4" : "#a3a3a3"
+                                        color: cardMa.containsMouse ? root.tSecondary : root.tMuted
                                         font.pixelSize: 11
                                         font.family: appTheme ? appTheme.fontFamilyUi : "Segoe UI"
                                     }
@@ -479,7 +600,7 @@ Item {
                 Text {
                     anchors.centerIn: parent
                     text: "›"
-                    color: "#ffffff"
+                    color: root.tBright
                     font.pixelSize: 34
                     font.weight: Font.Light
                 }
@@ -512,7 +633,7 @@ Item {
                     anchors.centerIn: parent
                     visible: root.recentProjectsList.length === 0
                     text: "No recent projects found."
-                    color: "#d4d4d4"
+                    color: root.tSecondary
                     font.pixelSize: 13
                     font.family: appTheme ? appTheme.fontFamilyUi : "Segoe UI"
                 }
@@ -529,21 +650,38 @@ Item {
                     }
 
                     delegate: Rectangle {
+                        id: recCard
                         width: ListView.view.width
                         height: 52
                         radius: 10
                         clip: true
-                        color: recMa.containsMouse
-                               ? Qt.rgba(0.15, 0.15, 0.15, 0.78)
-                               : Qt.rgba(0.08, 0.08, 0.08, 0.62)
-                        border.color: recMa.containsMouse ? "#78ffffff" : "#26ffffff"
+                        color: "transparent"
+                        border.color: recMa.containsMouse ? root.tBorderFocus : root.tBorderSubtle
                         border.width: recMa.containsMouse ? 1.5 : 1
+
+                        Behavior on border.color { ColorAnimation { duration: 130 } }
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: recCard.radius
+                            gradient: Gradient {
+                                GradientStop { position: 0.0; color: root.withAlpha(root.tSurface, recMa.containsMouse ? 0.80 : 0.66) }
+                                GradientStop { position: 1.0; color: root.withAlpha(root.tBase, recMa.containsMouse ? 0.86 : 0.72) }
+                            }
+                        }
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: recCard.radius
+                            color: root.withAlpha(root.tAccent, recMa.containsMouse ? 0.12 : 0.0)
+                            Behavior on color { ColorAnimation { duration: 130 } }
+                        }
 
                         Image {
                             anchors.fill: parent
                             source: Qt.resolvedUrl("../noise.png")
                             fillMode: Image.Tile
-                            opacity: recMa.containsMouse ? 0.08 : 0.05
+                            opacity: recMa.containsMouse ? 0.07 : 0.048
                             enabled: false
                         }
 
@@ -556,7 +694,7 @@ Item {
                             VectorIcon {
                                 name: "folder"
                                 size: 18
-                                color: recMa.containsMouse ? "#ffffff" : "#d4d4d4"
+                                color: recMa.containsMouse ? root.tBright : root.tSecondary
                             }
 
                             ColumnLayout {
@@ -578,7 +716,7 @@ Item {
                                         var parts = p.split("/");
                                         return parts[parts.length - 1] || p;
                                     }
-                                    color: "#ffffff"
+                                    color: recMa.containsMouse ? root.tBright : root.tPrimary
                                     font.pixelSize: 13
                                     font.weight: Font.DemiBold
                                     font.family: appTheme ? appTheme.fontFamilyUi : "Segoe UI"
@@ -588,7 +726,7 @@ Item {
                                 Text {
                                     Layout.fillWidth: true
                                     text: (modelData && typeof modelData === "object" && modelData.path) ? String(modelData.path) : String(modelData || "")
-                                    color: "#a3a3a3"
+                                    color: recMa.containsMouse ? root.tSecondary : root.tMuted
                                     font.pixelSize: 11
                                     font.family: appTheme ? appTheme.fontFamilyUi : "Segoe UI"
                                     elide: Text.ElideMiddle
@@ -598,7 +736,7 @@ Item {
                             VectorIcon {
                                 name: "chevron-right"
                                 size: 14
-                                color: recMa.containsMouse ? "#ffffff" : "#a3a3a3"
+                                color: recMa.containsMouse ? root.tBright : root.tMuted
                             }
                         }
 

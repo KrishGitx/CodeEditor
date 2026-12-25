@@ -120,17 +120,17 @@ Rectangle {
     }
 
     height: 32
-    color: theme ? theme.bgHeader : "#181818"
+    color: "transparent"
     radius: 10
 
-    // Fill bottom corners so only top-left and top-right ends of border are rounded
+    // Single seamless header fill (rounded top corners, square bottom corners — no overlapping alpha)
     Rectangle {
-        anchors.bottom: parent.bottom
-        anchors.left: parent.left
-        anchors.right: parent.right
-        height: root.radius
-        color: root.color
-        visible: root.radius > 0
+        anchors.fill: parent
+        color: theme ? theme.bgHeader : "#181818"
+        topLeftRadius: root.radius
+        topRightRadius: root.radius
+        bottomLeftRadius: 0
+        bottomRightRadius: 0
     }
 
     // Bottom single border line separating header from workspace

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="petalG" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f7e2e6" stop-opacity="0.98"/>
+      <stop offset="52%" stop-color="#dfa0b0" stop-opacity="0.96"/>
+      <stop offset="100%" stop-color="#b86b7f" stop-opacity="0.90"/>
+    </linearGradient>
+  </defs>
+  <path d="M32,56 C15,42 10,21 22,10 C26,6 30,9 32,15 C34,9 38,6 42,10 C54,21 49,42 32,56 Z" fill="url(#petalG)" stroke="#9e596a" stroke-opacity="0.42" stroke-width="1.2"/>
+</svg>

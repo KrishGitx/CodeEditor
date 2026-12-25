@@ -1,0 +1,265 @@
+{
+  "id": "crimson_bloom",
+  "name": "Blue Hour / Crimson Bloom",
+  "type": "dark",
+  "category": "theme",
+  "color": "#265f82",
+  "palette": [
+    "#2c6c94",
+    "#6eb0cf",
+    "#c94d53"
+  ],
+
+  "bgRoot": "#00000000",
+  "bgHeader": "#6c10293b",
+  "bgPanel": "#420e2536",
+  "bgEditor": "#820e2436",
+  "bgSidebar": "#660e2436",
+  "bgTerminal": "#780c1f2e",
+  "bgSurface": "#301b425c",
+  "bgSurfaceHover": "#22c8e6f5",
+  "bgSurfaceActive": "#30c8e6f5",
+  "bgSelected": "#384e8cb0",
+  "bgInput": "#50102a3d",
+  "bgPopup": "#e4123247",
+
+  "borderSubtle": "#1ea8cfd6",
+  "borderNormal": "#34a8cfd6",
+  "borderFocus": "#8fd46266",
+  "borderCurrentLine": "#16a8cfd6",
+
+  "textPrimary": "#eaf2f5",
+  "textSecondary": "#bed0d6",
+  "textMuted": "#98b0b8",
+  "textDisabled": "#69828c",
+  "textBright": "#f7fbfc",
+
+  "accent": "#cc454b",
+  "accentHover": "#e06366",
+  "accentActive": "#a12d33",
+  "accentMuted": "#2ccc454b",
+  "terminalPrompt": "#dfbe93",
+
+  "success": "#8ec2b0",
+  "warning": "#dfbe93",
+  "error": "#e06b6b",
+  "info": "#8abec9",
+
+  "synKeyword": "#f28588",
+  "synFunction": "#a6dce8",
+  "synString": "#bae0c9",
+  "synNumber": "#f0d4a8",
+  "synComment": "#9eb5be",
+  "synType": "#d6eaee",
+  "synCurrentLine": "#1ca8cfd6",
+  "synSelection": "#50386e7f",
+
+  "editorLineNumberForeground": "#93acb5",
+  "editorLineNumberActiveForeground": "#f4f9fa",
+  "editorIndentGuideBackground": "#24a8cfd6",
+  "editorIndentGuideActiveBackground": "#52a8cfd6",
+
+  "background": "#00000000",
+  "foreground": "#eaf2f5",
+  "syntax": {
+    "keywords": "#f28588",
+    "functions": "#a6dce8",
+    "strings": "#bae0c9",
+    "numbers": "#f0d4a8",
+    "comments": "#9eb5be",
+    "types": "#d6eaee",
+    "properties": "#bee0e5",
+    "variables": "#e6f0f3",
+    "operators": "#cce0e4",
+    "preprocessor": "#ebb59e",
+    "paren": "#d2e2e6",
+    "bracket": "#b0d0d6",
+    "brace": "#e2e9eb",
+    "angle": "#a6d1c6",
+    "semicolon": "#9eb6bf",
+    "colon": "#bdd2d8",
+    "current_line": "#1ca8cfd6",
+    "selection": "#50386e7f"
+  },
+
+  "windowBackdrop": {
+    "enabled": true,
+    "blur": 0.42,
+    "tint": "#1b4a69"
+  },
+
+  "chrome": {
+    "windowBorderVisible": true,
+    "windowBorderColor": "#34bfe2f5"
+  },
+
+  "visuals": {
+    "fallbackColor": "#1d5274",
+    "baseGradients": [
+      {
+        "id": "blueHourSky",
+        "type": "linear",
+        "orientation": "vertical",
+        "opacity": 1.0,
+        "stops": [
+          { "position": 0.0, "color": "#ea86bdd6" },
+          { "position": 0.24, "color": "#e464a4c4" },
+          { "position": 0.52, "color": "#e03c7ca1" },
+          { "position": 0.78, "color": "#e4204f70" },
+          { "position": 1.0, "color": "#ec122f46" }
+        ]
+      },
+      {
+        "id": "cyanHorizonBand",
+        "type": "linear",
+        "orientation": "horizontal",
+        "opacity": 0.42,
+        "stops": [
+          { "position": 0.0, "color": "#30286790" },
+          { "position": 0.34, "color": "#366fb1d0" },
+          { "position": 0.56, "color": "#5cb6dcf0" },
+          { "position": 0.80, "color": "#3068a9cc" },
+          { "position": 1.0, "color": "#322b6b94" }
+        ]
+      },
+      {
+        "id": "softCyanGlow",
+        "type": "radial",
+        "centerX": 0.54,
+        "centerY": 0.26,
+        "radius": 0.60,
+        "opacity": 0.50,
+        "stops": [
+          { "position": 0.0, "color": "#c8e3f4fc" },
+          { "position": 0.36, "color": "#729fd1e6" },
+          { "position": 0.72, "color": "#225a94b8" },
+          { "position": 1.0, "color": "#00000000" }
+        ]
+      },
+      {
+        "id": "warmSunlightGlow",
+        "type": "radial",
+        "centerX": 0.56,
+        "centerY": 0.22,
+        "radius": 0.46,
+        "opacity": 0.48,
+        "stops": [
+          { "position": 0.0, "color": "#d4f7e7c4" },
+          { "position": 0.32, "color": "#6ce3cb9e" },
+          { "position": 0.68, "color": "#1e9ca29e" },
+          { "position": 1.0, "color": "#00000000" }
+        ]
+      }
+    ],
+    "layers": [
+      {
+        "id": "horizonHazeUpper",
+        "source": "assets/crimson_bloom/horizon-haze.png",
+        "anchor": "center",
+        "widthRatio": 1.32,
+        "heightRatio": 0.48,
+        "xOffsetRatio": 0.0,
+        "yOffsetRatio": -0.06,
+        "fillMode": "stretch",
+        "opacity": 0.38,
+        "motion": {
+          "driftXRatio": 0.08,
+          "driftYRatio": 0.015,
+          "durationMs": 18000,
+          "opacityMin": 0.28,
+          "opacityMax": 0.48,
+          "pulseDurationMs": 13000
+        }
+      },
+      {
+        "id": "grassFar",
+        "source": "assets/crimson_bloom/grass-far.svg",
+        "anchor": "bottom-fill",
+        "heightRatio": 0.38,
+        "yOffsetRatio": 0.01,
+        "fillMode": "stretch",
+        "opacity": 0.76,
+        "blur": 0.42
+      },
+      {
+        "id": "horizonHazeLow",
+        "source": "assets/crimson_bloom/horizon-haze.png",
+        "anchor": "bottom-left",
+        "widthRatio": 1.32,
+        "heightRatio": 0.30,
+        "xOffsetRatio": -0.16,
+        "yOffsetRatio": -0.08,
+        "fillMode": "stretch",
+        "opacity": 0.30,
+        "motion": {
+          "driftXRatio": -0.09,
+          "driftYRatio": 0.012,
+          "durationMs": 16000,
+          "opacityMin": 0.20,
+          "opacityMax": 0.40,
+          "pulseDurationMs": 11500
+        }
+      },
+      {
+        "id": "grassMid",
+        "source": "assets/crimson_bloom/grass-mid.svg",
+        "anchor": "bottom-fill",
+        "heightRatio": 0.35,
+        "yOffsetRatio": 0.01,
+        "fillMode": "stretch",
+        "opacity": 0.88,
+        "blur": 0.22
+      },
+      {
+        "id": "grassFg",
+        "source": "assets/crimson_bloom/grass-fg.svg",
+        "anchor": "bottom-fill",
+        "heightRatio": 0.34,
+        "yOffsetRatio": 0.01,
+        "fillMode": "stretch",
+        "opacity": 0.92,
+        "blur": 0.48
+      }
+    ],
+    "overlays": {
+      "grain": {
+        "enabled": true,
+        "source": "assets/crimson_bloom/film-grain.png",
+        "opacity": 0.036,
+        "tile": true
+      },
+      "vignette": {
+        "enabled": true,
+        "opacity": 0.18,
+        "color": "#163a52"
+      }
+    },
+    "effects": {
+      "blur": {
+        "enabled": false,
+        "amount": 0.0
+      }
+    },
+    "particles": {
+      "enabled": true,
+      "type": "sprite",
+      "source": "assets/crimson_bloom/crimson-bloom.svg",
+      "count": 5,
+      "minSize": 38,
+      "maxSize": 78,
+      "minOpacity": 0.24,
+      "maxOpacity": 0.48,
+      "minDurationMs": 18000,
+      "maxDurationMs": 32000,
+      "driftX": 82,
+      "swayX": 30,
+      "rotate": true,
+      "minSpinDeg": -52,
+      "maxSpinDeg": 52,
+      "swayRotDeg": 12,
+      "halo": false,
+      "offscreenGapRatio": 0.35,
+      "seed": 4219
+    }
+  }
+}

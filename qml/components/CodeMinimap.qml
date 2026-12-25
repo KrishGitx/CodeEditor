@@ -13,7 +13,7 @@ Rectangle {
     property bool isDragging: false
 
     width: 90
-    color: (typeof theme !== "undefined" && theme && theme.bgSidebar) ? theme.bgSidebar : "#18181b"
+    color: "transparent"
     clip: true
 
     readonly property real lineSpacing: 4.8

@@ -545,24 +545,35 @@ class ProjectCompletionEngine:
 
     def _index_xml_file(self, xml_path: str, language: str = "dotnet"):
         try:
+            import sys
+            import time
             import xml.etree.ElementTree as ET
-            norm_p = os.path.normcase(os.path.abspath(xml_path))
+            norm_p = sys.intern(os.path.normcase(os.path.abspath(xml_path)))
             with self.lock:
                 if norm_p in self.indexed_xml_files:
                     return
                 self.indexed_xml_files.add(norm_p)
-            tree = ET.parse(xml_path)
+
+            default_doc = sys.intern(f"Documentation from {os.path.basename(xml_path)}")
+            kind_map = {"M": "method", "T": "class", "P": "property", "F": "property"}
             parsed_items = []
-            for m in tree.getroot().findall(".//member"):
+
+            # Stream XML with iterparse + clear() so multi-MB DOM trees never sit in RAM
+            for _event, m in ET.iterparse(xml_path, events=("end",)):
+                if m.tag != "member":
+                    continue
                 name = m.attrib.get("name", "")
                 if not name or len(name) < 3:
+                    m.clear()
                     continue
                 kind_code = name[0]  # M = method, T = type, P = property, F = field
                 raw_sig = name[2:]
-                member_name = raw_sig.split("(")[0].split(".")[-1].split("`")[0]
+                paren_pos = raw_sig.find("(")
+                type_prefix = raw_sig[:paren_pos] if paren_pos != -1 else raw_sig
+                member_name = sys.intern(type_prefix.split(".")[-1].split("`")[0])
+
                 summary_el = m.find("summary")
-                summary = "".join(summary_el.itertext()).strip() if summary_el is not None else ""
-                summary = " ".join(summary.split())
+                summary = " ".join("".join(summary_el.itertext()).split()) if summary_el is not None else ""
 
                 param_list = []
                 for p in m.findall("param"):
@@ -571,9 +582,8 @@ class ProjectCompletionEngine:
                     if p_name:
                         param_list.append(f"{p_name}: {p_desc}" if p_desc else p_name)
 
-                type_prefix = raw_sig.split("(")[0]
-                if "(" in raw_sig:
-                    call_params = raw_sig.split("(")[1].rstrip(")")
+                if paren_pos != -1:
+                    call_params = raw_sig[paren_pos + 1 :].rstrip(")")
                     raw_type_list = [p.strip() for p in call_params.split(",") if p.strip()]
                     short_types = [p.split(".")[-1] for p in raw_type_list]
                     clean_params = ", ".join(raw_type_list)
@@ -587,37 +597,49 @@ class ProjectCompletionEngine:
 
                 new_entry = {
                     "title": title,
-                    "args": param_list,
-                    "doc": summary or f"Documentation from {os.path.basename(xml_path)}",
-                    "kind": "method" if kind_code == "M" else ("class" if kind_code == "T" else "property"),
-                    "file": norm_p
+                    "args": tuple(param_list) if param_list else (),
+                    "doc": summary or default_doc,
+                    "kind": kind_map.get(kind_code, "property"),
+                    "file": norm_p,
                 }
-                parsed_items.append((kind_code, raw_sig, member_name, param_list, type_prefix, new_entry))
+                parsed_items.append((kind_code, raw_sig, member_name, type_prefix, new_entry))
+                m.clear()
+
+            if not parsed_items:
+                return
 
             with self.lock:
-                for kind_code, raw_sig, member_name, param_list, type_prefix, new_entry in parsed_items:
+                # Build fast local membership sets to avoid O(N^2) scans
+                member_seen_map: Dict[str, Set[str]] = {}
+                for kind_code, raw_sig, member_name, type_prefix, new_entry in parsed_items:
                     title = new_entry["title"]
-                    if member_name not in self.xml_doc_cache:
-                        self.xml_doc_cache[member_name] = new_entry
-                    elif len(param_list) > len(self.xml_doc_cache[member_name].get("args", [])):
+                    args_len = len(new_entry["args"])
+
+                    cur_doc = self.xml_doc_cache.get(member_name)
+                    if cur_doc is None or args_len > len(cur_doc.get("args", ())):
                         self.xml_doc_cache[member_name] = new_entry
 
-                    self.xml_doc_overloads.setdefault(member_name, [])
-                    if not any(e.get("title") == title for e in self.xml_doc_overloads[member_name]):
-                        self.xml_doc_overloads[member_name].append(new_entry)
+                    ov_list = self.xml_doc_overloads.get(member_name)
+                    if ov_list is None:
+                        self.xml_doc_overloads[member_name] = [new_entry]
+                    elif not any(e.get("title") == title for e in ov_list):
+                        ov_list.append(new_entry)
+
                     tp_parts = type_prefix.split(".")
                     if len(tp_parts) >= 2:
                         qual_key = f"{tp_parts[-2].split('`')[0]}.{member_name}"
-                        self.xml_doc_overloads.setdefault(qual_key, [])
-                        if not any(e.get("title") == title for e in self.xml_doc_overloads[qual_key]):
-                            self.xml_doc_overloads[qual_key].append(new_entry)
+                        q_list = self.xml_doc_overloads.get(qual_key)
+                        if q_list is None:
+                            self.xml_doc_overloads[qual_key] = [new_entry]
+                        elif not any(e.get("title") == title for e in q_list):
+                            q_list.append(new_entry)
 
                     # Register dynamic types and type members for autocompletion & syntax highlighting
                     if kind_code == "T":
                         type_name = member_name
                         if len(type_name) < 2:
                             continue
-                        self.global_types[type_name] = {"file": xml_path, "language": language}
+                        self.global_types[type_name] = {"file": norm_p, "language": language}
                         self._global_types_lower = None
                         decls = self.global_declarations.setdefault(type_name, [])
                         if not any(d.get("file") == norm_p and d.get("title") == title for d in decls):
@@ -626,38 +648,36 @@ class ProjectCompletionEngine:
                             self.type_members[type_name] = []
                             self._workspace_type_members.add(type_name)
                             self._type_members_lower = None
-                        # Store namespace from raw_sig: e.g. T:UnityEngine.InputSystem.InputAction
-                        ns_parts = raw_sig.split(".")
-                        if len(ns_parts) >= 2:
-                            ns = ".".join(ns_parts[:-1])
+                        if len(tp_parts) >= 2:
+                            ns = ".".join(tp_parts[:-1])
                             if ns:
                                 self._set_preferred_namespace(type_name, ns)
                     else:
-                        sig_without_params = raw_sig.split("(")[0]
-                        parts = sig_without_params.split(".")
-                        if len(parts) >= 2:
-                            parent_type = parts[-2].split("`")[0]
+                        if len(tp_parts) >= 2:
+                            parent_type = sys.intern(tp_parts[-2].split("`")[0])
                             mem_kind = "method" if kind_code == "M" else "property"
-                            if parent_type not in self.type_members:
-                                self.type_members[parent_type] = []
+                            m_list = self.type_members.get(parent_type)
+                            if m_list is None:
+                                m_list = []
+                                self.type_members[parent_type] = m_list
                                 self._workspace_type_members.add(parent_type)
                                 self._type_members_lower = None
-                            existing = [x[0] for x in self.type_members[parent_type]]
-                            if member_name not in existing:
-                                self.type_members[parent_type].append((member_name, mem_kind))
+                                member_seen_map[parent_type] = set()
+                            elif parent_type not in member_seen_map:
+                                member_seen_map[parent_type] = {x[0] for x in m_list}
 
-                            if len(parts) >= 3:
-                                parent_ns = ".".join(parts[:-2])
-                                if parent_ns and parent_type not in self.type_namespaces:
-                                    self.type_namespaces[parent_type] = parent_ns
+                            seen_mems = member_seen_map[parent_type]
+                            if member_name not in seen_mems:
+                                seen_mems.add(member_name)
+                                m_list.append((member_name, mem_kind))
 
-                            cnt = self._dot_access_counts.setdefault(parent_type, Counter())
-                            cnt[member_name] += 1
-                            self.project_dot_accesses.setdefault(parent_type, set()).add(member_name)
-                            p_lower = parent_type.lower()
-                            cnt_low = self._dot_access_counts.setdefault(p_lower, Counter())
-                            cnt_low[member_name] += 1
-                            self.project_dot_accesses.setdefault(p_lower, set()).add(member_name)
+                            if len(tp_parts) >= 3 and parent_type not in self.type_namespaces:
+                                parent_ns = ".".join(tp_parts[:-2])
+                                if parent_ns:
+                                    self.type_namespaces[parent_type] = sys.intern(parent_ns)
+
+            # Briefly yield the GIL between large XML files so QML animations stay silky smooth
+            time.sleep(0.006)
         except Exception:
             pass
 

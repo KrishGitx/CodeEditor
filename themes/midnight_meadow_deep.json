@@ -1,0 +1,256 @@
+{
+  "id": "midnight_meadow_deep",
+  "name": "Midnight Meadow (Layered)",
+  "type": "dark",
+  "category": "theme",
+  "color": "#162638",
+  "palette": [
+    "#122132",
+    "#3a5f82",
+    "#dceea0"
+  ],
+
+  "bgRoot": "#00000000",
+  "bgHeader": "#840c1622",
+  "bgPanel": "#520b1520",
+  "bgEditor": "#9a0d1824",
+  "bgSidebar": "#800b1520",
+  "bgTerminal": "#8e09121c",
+  "bgSurface": "#3416283c",
+  "bgSurfaceHover": "#24b4d2ee",
+  "bgSurfaceActive": "#34b4d2ee",
+  "bgSelected": "#3c436f9c",
+  "bgInput": "#5c0c1622",
+  "bgPopup": "#ec0e1926",
+
+  "borderSubtle": "#22b8d4f0",
+  "borderNormal": "#3ab8d4f0",
+  "borderFocus": "#96b8d4a0",
+  "borderCurrentLine": "#16b8d4f0",
+
+  "textPrimary": "#e4edf5",
+  "textSecondary": "#b0c3d4",
+  "textMuted": "#89a1b6",
+  "textDisabled": "#596e82",
+  "textBright": "#f4f8fc",
+
+  "accent": "#8ab8e0",
+  "accentHover": "#b2d2ee",
+  "accentActive": "#5f8db8",
+  "accentMuted": "#2e8ab8e0",
+  "terminalPrompt": "#b6d97e",
+
+  "success": "#7ec296",
+  "warning": "#d8d1be",
+  "error": "#d98f9a",
+  "info": "#9ac4eb",
+
+  "synKeyword": "#9ac4eb",
+  "synFunction": "#c2dcf2",
+  "synString": "#7ec296",
+  "synNumber": "#d4e6a3",
+  "synComment": "#8fa6ba",
+  "synType": "#8ec7ba",
+  "synCurrentLine": "#18b8d4f0",
+  "synSelection": "#4c436f9c",
+
+  "editorLineNumberForeground": "#889fb3",
+  "editorLineNumberActiveForeground": "#eef4fa",
+  "editorIndentGuideBackground": "#20b8d4f0",
+  "editorIndentGuideActiveBackground": "#4ab8d4f0",
+
+  "background": "#00000000",
+  "foreground": "#e4edf5",
+  "syntax": {
+    "keywords": "#9ac4eb",
+    "functions": "#c2dcf2",
+    "strings": "#7ec296",
+    "numbers": "#d4e6a3",
+    "comments": "#8fa6ba",
+    "types": "#8ec7ba",
+    "properties": "#bdd4e6",
+    "variables": "#e4edf5",
+    "operators": "#b4c9db",
+    "preprocessor": "#cfa2b4",
+    "paren": "#c4d6e6",
+    "bracket": "#9ab8d4",
+    "brace": "#d0dae3",
+    "angle": "#75b88f",
+    "semicolon": "#879db0",
+    "colon": "#a8bccf",
+    "current_line": "#18b8d4f0",
+    "selection": "#4c436f9c"
+  },
+
+  "windowBackdrop": {
+    "enabled": true,
+    "blur": 0.42,
+    "tint": "#101f30"
+  },
+
+  "chrome": {
+    "windowBorderVisible": true,
+    "windowBorderColor": "#30b8d4f0"
+  },
+
+  "visuals": {
+    "fallbackColor": "#132232",
+    "baseGradients": [
+      {
+        "id": "midnightSky",
+        "type": "linear",
+        "orientation": "vertical",
+        "opacity": 1.0,
+        "stops": [
+          { "position": 0.0, "color": "#ff6a8fb3" },
+          { "position": 0.45, "color": "#ff2f4c69" },
+          { "position": 1.0, "color": "#ff112024" }
+        ]
+      }
+    ],
+    "layers": [
+      {
+        "id": "skyBg",
+        "source": "assets/midnight_meadow_deep/layer-sky-bg.png",
+        "anchor": "fill",
+        "fillMode": "preserve-crop",
+        "opacity": 1.0,
+        "z": 0
+      },
+      {
+        "id": "pinesMid",
+        "source": "assets/midnight_meadow_deep/layer-pines-mid.png",
+        "anchor": "fill",
+        "fillMode": "preserve-crop",
+        "opacity": 0.85,
+        "z": 1,
+        "motion": {
+          "driftXRatio": 0.004,
+          "driftYRatio": 0.0,
+          "durationMs": 26000
+        }
+      },
+      {
+        "id": "fogValley",
+        "source": "assets/midnight_meadow_deep/meadow-fog.png",
+        "anchor": "center",
+        "widthRatio": 1.32,
+        "heightRatio": 0.44,
+        "xOffsetRatio": 0.0,
+        "yOffsetRatio": -0.02,
+        "fillMode": "stretch",
+        "opacity": 0.34,
+        "z": 2,
+        "motion": {
+          "driftXRatio": 0.09,
+          "driftYRatio": 0.012,
+          "durationMs": 20000,
+          "opacityMin": 0.18,
+          "opacityMax": 0.38,
+          "pulseDurationMs": 14000
+        }
+      },
+      {
+        "id": "pinesSides",
+        "source": "assets/midnight_meadow_deep/layer-pines-sides.png",
+        "anchor": "fill",
+        "fillMode": "preserve-crop",
+        "opacity": 0.96,
+        "z": 3
+      },
+      {
+        "id": "meadowFg",
+        "source": "assets/midnight_meadow_deep/layer-meadow-fg.png",
+        "anchor": "bottom-fill",
+        "heightRatio": 0.44,
+        "fillMode": "preserve-crop",
+        "opacity": 0.96,
+        "z": 4,
+        "motion": {
+          "driftXRatio": 0.008,
+          "driftYRatio": 0.002,
+          "durationMs": 9000
+        }
+      },
+      {
+        "id": "grassSway",
+        "source": "assets/midnight_meadow_deep/grass-sway.svg",
+        "anchor": "bottom-left",
+        "widthRatio": 1.12,
+        "heightRatio": 0.28,
+        "xOffsetRatio": -0.06,
+        "yOffsetRatio": 0.01,
+        "fillMode": "stretch",
+        "opacity": 0.82,
+        "z": 5,
+        "motion": {
+          "driftXRatio": 0.016,
+          "driftYRatio": 0.003,
+          "durationMs": 7200
+        }
+      },
+      {
+        "id": "fogLow",
+        "source": "assets/midnight_meadow_deep/meadow-fog.png",
+        "anchor": "bottom-left",
+        "widthRatio": 1.32,
+        "heightRatio": 0.24,
+        "xOffsetRatio": -0.16,
+        "yOffsetRatio": -0.02,
+        "fillMode": "stretch",
+        "opacity": 0.20,
+        "z": 6,
+        "motion": {
+          "driftXRatio": -0.08,
+          "driftYRatio": 0.008,
+          "durationMs": 18000,
+          "opacityMin": 0.12,
+          "opacityMax": 0.26,
+          "pulseDurationMs": 12000
+        }
+      }
+    ],
+    "overlays": {
+      "grain": {
+        "enabled": true,
+        "source": "assets/midnight_meadow_deep/meadow-grain.png",
+        "opacity": 0.032,
+        "tile": true
+      },
+      "vignette": {
+        "enabled": true,
+        "opacity": 0.26,
+        "color": "#08121e"
+      }
+    },
+    "effects": {
+      "blur": {
+        "enabled": false,
+        "amount": 0.0
+      }
+    },
+    "particles": {
+      "enabled": true,
+      "type": "fireflies",
+      "count": 20,
+      "color": "#e8f7a6",
+      "minSize": 2.2,
+      "maxSize": 4.6,
+      "minOpacity": 0.34,
+      "maxOpacity": 0.84,
+      "highlightEvery": 4,
+      "highlightOpacity": 0.92,
+      "minDurationMs": 11000,
+      "maxDurationMs": 22000,
+      "spawnXMin": 0.04,
+      "spawnXMax": 0.96,
+      "spawnYMin": 0.44,
+      "spawnYMax": 0.92,
+      "driftX": 64,
+      "swayX": 36,
+      "halo": true,
+      "offscreenGapRatio": 0.22,
+      "seed": 9417
+    }
+  }
+}

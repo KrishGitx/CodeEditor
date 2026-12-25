@@ -74,6 +74,21 @@ Item {
         return false;
     }
 
+    // Theme-adaptive translucent glass helpers (no flat opaque tint)
+    function withAlpha(col, a) {
+        return Qt.rgba(col.r, col.g, col.b, Math.max(0.0, Math.min(1.0, a)));
+    }
+    readonly property color tBase: (appTheme && appTheme.bgPopup) ? appTheme.bgPopup : "#0e1118"
+    readonly property color tSurface: (appTheme && appTheme.bgSurface) ? appTheme.bgSurface : "#141822"
+    readonly property color tAccent: (appTheme && appTheme.accent) ? appTheme.accent : "#38bdf8"
+    readonly property color tBright: (appTheme && appTheme.textBright) ? appTheme.textBright : "#ffffff"
+    readonly property color tPrimary: (appTheme && appTheme.textPrimary) ? appTheme.textPrimary : "#e2e8f0"
+    readonly property color tSecondary: (appTheme && appTheme.textSecondary) ? appTheme.textSecondary : "#94a3b8"
+    readonly property color tMuted: (appTheme && appTheme.textMuted) ? appTheme.textMuted : "#737373"
+    readonly property color tBorderSubtle: (appTheme && appTheme.borderSubtle) ? appTheme.borderSubtle : "#32ffffff"
+    readonly property color tBorderNormal: (appTheme && appTheme.borderNormal) ? appTheme.borderNormal : "#48ffffff"
+    readonly property color tBorderFocus: (appTheme && appTheme.borderFocus) ? appTheme.borderFocus : "#88ffffff"
+
     visible: false
     anchors.fill: parent
     z: 228
@@ -96,18 +111,45 @@ Item {
         }
     }
 
-    // Subtle drop shadow
+    // Subtle low-opacity full-window dim behind open popover (helps separate glass menu from busy code)
     Rectangle {
-        x: popoverCard.x - 4
+        anchors.fill: parent
+        color: "#2e000000"
+        opacity: root.visible ? 1.0 : 0.0
+        Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutQuad } }
+        enabled: false
+    }
+
+    // Soft layered glass drop shadow (zero shaders/blur)
+    Rectangle {
+        x: popoverCard.x - 10
+        y: popoverCard.y - 4
+        width: popoverCard.width + 20
+        height: popoverCard.height + 20
+        radius: popoverCard.radius + 9
+        color: "#1a000000"
+        visible: root.visible
+    }
+    Rectangle {
+        x: popoverCard.x - 6
         y: popoverCard.y - 2
-        width: popoverCard.width + 8
-        height: popoverCard.height + 10
-        radius: popoverCard.radius + 3
-        color: "#55000000"
+        width: popoverCard.width + 12
+        height: popoverCard.height + 12
+        radius: popoverCard.radius + 5
+        color: "#26000000"
+        visible: root.visible
+    }
+    Rectangle {
+        x: popoverCard.x - 2
+        y: popoverCard.y - 1
+        width: popoverCard.width + 4
+        height: popoverCard.height + 6
+        radius: popoverCard.radius + 2
+        color: "#36000000"
         visible: root.visible
     }
 
-    // Compact Frosted-Glass Action Dock
+    // Transparent Glassy Gradient Action Dock (adapts dynamically to active theme)
     Rectangle {
         id: popoverCard
 
@@ -118,8 +160,8 @@ Item {
         y: root.visible ? root.topMargin : (root.topMargin - 8)
         radius: 14
         clip: true
-        color: Qt.rgba(0.08, 0.08, 0.08, 0.88)
-        border.color: "#32ffffff"
+        color: "transparent"
+        border.color: root.withAlpha(root.tBright, 0.22)
         border.width: 1
         opacity: root.visible ? 1.0 : 0.0
 
@@ -127,12 +169,64 @@ Item {
         Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutQuad } }
         Behavior on width { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
 
-        // Grain texture using noise.png
+        // 1. Primary translucent glass gradient body derived from active theme
+        Rectangle {
+            anchors.fill: parent
+            radius: popoverCard.radius
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: root.withAlpha(root.tSurface, 0.72) }
+                GradientStop { position: 0.48; color: root.withAlpha(root.tBase, 0.62) }
+                GradientStop { position: 1.0; color: root.withAlpha(root.tBase, 0.76) }
+            }
+            enabled: false
+        }
+
+        // Subtle dark velvet veil keeps menu labels readable over bright code
+        Rectangle {
+            anchors.fill: parent
+            radius: popoverCard.radius
+            color: "#38000000"
+            enabled: false
+        }
+
+        // 2. Subtle theme-accent diagonal glass sheen (gives depth without tinting solid)
+        Rectangle {
+            anchors.fill: parent
+            radius: popoverCard.radius
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0.0; color: root.withAlpha(root.tAccent, 0.14) }
+                GradientStop { position: 0.42; color: root.withAlpha(root.tBright, 0.05) }
+                GradientStop { position: 1.0; color: root.withAlpha(root.tAccent, 0.03) }
+            }
+            enabled: false
+        }
+
+        // 3. Top inner specular glass rim highlight
+        Rectangle {
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: 12
+            anchors.rightMargin: 12
+            anchors.topMargin: 1
+            height: 1
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0.0; color: "transparent" }
+                GradientStop { position: 0.32; color: root.withAlpha(root.tBright, 0.34) }
+                GradientStop { position: 0.72; color: root.withAlpha(root.tAccent, 0.24) }
+                GradientStop { position: 1.0; color: "transparent" }
+            }
+            enabled: false
+        }
+
+        // 4. Fine frosted glass grain texture using noise.png
         Image {
             anchors.fill: parent
             source: Qt.resolvedUrl("../noise.png")
             fillMode: Image.Tile
-            opacity: 0.06
+            opacity: 0.048
             enabled: false
         }
 
@@ -166,17 +260,33 @@ Item {
                         height: 24
                         width: pillTxt.implicitWidth + 18
                         radius: 7
-                        color: root.activeMenu === modelData.id
-                               ? "#24ffffff"
-                               : (pillMa.containsMouse ? "#14ffffff" : "transparent")
-                        border.color: root.activeMenu === modelData.id ? "#48ffffff" : "transparent"
+                        color: "transparent"
+                        gradient: Gradient {
+                            GradientStop {
+                                position: 0.0
+                                color: root.activeMenu === modelData.id
+                                       ? root.withAlpha(root.tAccent, 0.22)
+                                       : (pillMa.containsMouse ? root.withAlpha(root.tBright, 0.14) : "transparent")
+                            }
+                            GradientStop {
+                                position: 1.0
+                                color: root.activeMenu === modelData.id
+                                       ? root.withAlpha(root.tBright, 0.08)
+                                       : (pillMa.containsMouse ? root.withAlpha(root.tBright, 0.04) : "transparent")
+                            }
+                        }
+                        border.color: root.activeMenu === modelData.id
+                                      ? root.withAlpha(root.tAccent, 0.45)
+                                      : "transparent"
                         border.width: 1
 
                         Text {
                             id: pillTxt
                             anchors.centerIn: parent
                             text: modelData.label
-                            color: root.activeMenu === modelData.id ? "#ffffff" : "#a3a3a3"
+                            color: root.activeMenu === modelData.id
+                                   ? ((appTheme && appTheme.textBright) ? appTheme.textBright : "#ffffff")
+                                   : ((appTheme && appTheme.textSecondary) ? appTheme.textSecondary : "#a3a3a3")
                             font.pixelSize: 11
                             font.weight: root.activeMenu === modelData.id ? Font.DemiBold : Font.Normal
                             font.family: appTheme ? appTheme.fontFamilyUi : "Segoe UI"
@@ -196,7 +306,7 @@ Item {
 
                 Text {
                     text: "ESC"
-                    color: "#737373"
+                    color: (appTheme && appTheme.textMuted) ? appTheme.textMuted : "#737373"
                     font.pixelSize: 10
                     font.family: appTheme ? appTheme.fontFamilyUi : "Segoe UI"
                 }
@@ -205,7 +315,12 @@ Item {
             Rectangle {
                 Layout.fillWidth: true
                 height: 1
-                color: "#1effffff"
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0.0; color: root.withAlpha(root.tBright, 0.04) }
+                    GradientStop { position: 0.5; color: root.withAlpha(root.tBright, 0.18) }
+                    GradientStop { position: 1.0; color: root.withAlpha(root.tBright, 0.04) }
+                }
             }
 
             // =================================================================
@@ -225,8 +340,24 @@ Item {
                         height: 64
                         radius: 10
                         clip: true
-                        color: editTileMa.containsMouse ? "#20ffffff" : "#10ffffff"
-                        border.color: editTileMa.containsMouse ? "#60ffffff" : "#20ffffff"
+                        color: "transparent"
+                        gradient: Gradient {
+                            GradientStop {
+                                position: 0.0
+                                color: editTileMa.containsMouse
+                                       ? root.withAlpha(root.tAccent, 0.20)
+                                       : root.withAlpha(root.tBright, 0.08)
+                            }
+                            GradientStop {
+                                position: 1.0
+                                color: editTileMa.containsMouse
+                                       ? root.withAlpha(root.tBright, 0.08)
+                                       : root.withAlpha(root.tBright, 0.02)
+                            }
+                        }
+                        border.color: editTileMa.containsMouse
+                                      ? root.withAlpha(root.tAccent, 0.55)
+                                      : root.withAlpha(root.tBright, 0.14)
                         border.width: 1
                         scale: editTileMa.pressed ? 0.96 : 1.0
                         Behavior on scale { NumberAnimation { duration: 100 } }
@@ -239,13 +370,15 @@ Item {
                                 Layout.alignment: Qt.AlignHCenter
                                 name: modelData.icon
                                 size: 17
-                                color: editTileMa.containsMouse ? "#ffffff" : "#d4d4d8"
+                                color: editTileMa.containsMouse
+                                       ? ((appTheme && appTheme.textBright) ? appTheme.textBright : "#ffffff")
+                                       : ((appTheme && appTheme.textPrimary) ? appTheme.textPrimary : "#d4d4d8")
                             }
 
                             Text {
                                 Layout.alignment: Qt.AlignHCenter
                                 text: modelData.label
-                                color: "#ffffff"
+                                color: (appTheme && appTheme.textBright) ? appTheme.textBright : "#ffffff"
                                 font.pixelSize: 11
                                 font.weight: Font.Medium
                                 font.family: appTheme ? appTheme.fontFamilyUi : "Segoe UI"
@@ -254,7 +387,7 @@ Item {
                             Text {
                                 Layout.alignment: Qt.AlignHCenter
                                 text: modelData.shortcut
-                                color: "#a3a3a3"
+                                color: (appTheme && appTheme.textMuted) ? appTheme.textMuted : "#a3a3a3"
                                 font.pixelSize: 9
                                 font.family: appTheme ? appTheme.fontFamilyUi : "Segoe UI"
                             }
@@ -291,12 +424,30 @@ Item {
                         Layout.fillWidth: true
                         height: 36
                         radius: 8
-                        color: viewRowMa.containsMouse
-                               ? "#20ffffff"
-                               : (isToggled ? "#16ffffff" : "#0cffffff")
+                        color: "transparent"
+                        gradient: Gradient {
+                            GradientStop {
+                                position: 0.0
+                                color: viewRowMa.containsMouse
+                                       ? root.withAlpha(root.tAccent, 0.22)
+                                       : (isToggled
+                                          ? root.withAlpha(root.tAccent, 0.16)
+                                          : root.withAlpha(root.tBright, 0.07))
+                            }
+                            GradientStop {
+                                position: 1.0
+                                color: viewRowMa.containsMouse
+                                       ? root.withAlpha(root.tBright, 0.09)
+                                       : (isToggled
+                                          ? root.withAlpha(root.tBright, 0.05)
+                                          : root.withAlpha(root.tBright, 0.02))
+                            }
+                        }
                         border.color: viewRowMa.containsMouse
-                                      ? "#58ffffff"
-                                      : (isToggled ? "#38ffffff" : "#18ffffff")
+                                      ? root.withAlpha(root.tAccent, 0.58)
+                                      : (isToggled
+                                         ? root.withAlpha(root.tAccent, 0.36)
+                                         : root.withAlpha(root.tBright, 0.12))
                         border.width: 1
 
                         RowLayout {
@@ -308,13 +459,17 @@ Item {
                             VectorIcon {
                                 name: modelData.icon
                                 size: 14
-                                color: (viewRowMa.containsMouse || isToggled) ? "#ffffff" : "#d4d4d4"
+                                color: (viewRowMa.containsMouse || isToggled)
+                                       ? ((appTheme && appTheme.textBright) ? appTheme.textBright : "#ffffff")
+                                       : ((appTheme && appTheme.textSecondary) ? appTheme.textSecondary : "#d4d4d4")
                             }
 
                             Text {
                                 Layout.fillWidth: true
                                 text: modelData.label
-                                color: (viewRowMa.containsMouse || isToggled) ? "#ffffff" : "#e5e5e5"
+                                color: (viewRowMa.containsMouse || isToggled)
+                                       ? ((appTheme && appTheme.textBright) ? appTheme.textBright : "#ffffff")
+                                       : ((appTheme && appTheme.textPrimary) ? appTheme.textPrimary : "#e5e5e5")
                                 font.pixelSize: 11
                                 font.weight: isToggled ? Font.DemiBold : Font.Normal
                                 font.family: appTheme ? appTheme.fontFamilyUi : "Segoe UI"
@@ -327,13 +482,15 @@ Item {
                                 width: 6
                                 height: 6
                                 radius: 3
-                                color: isToggled ? "#ffffff" : "#40ffffff"
+                                color: isToggled
+                                       ? ((appTheme && appTheme.accent) ? appTheme.accent : "#ffffff")
+                                       : ((appTheme && appTheme.borderNormal) ? appTheme.borderNormal : "#40ffffff")
                             }
 
                             Text {
                                 visible: !modelData.toggle && modelData.shortcut.length > 0
                                 text: modelData.shortcut
-                                color: "#a3a3a3"
+                                color: (appTheme && appTheme.textMuted) ? appTheme.textMuted : "#a3a3a3"
                                 font.pixelSize: 9
                                 font.family: appTheme ? appTheme.fontFamilyUi : "Segoe UI"
                             }
@@ -367,8 +524,24 @@ Item {
                         Layout.fillWidth: true
                         height: 68
                         radius: 10
-                        color: runTileMa.containsMouse ? "#20ffffff" : "#10ffffff"
-                        border.color: runTileMa.containsMouse ? "#60ffffff" : "#20ffffff"
+                        color: "transparent"
+                        gradient: Gradient {
+                            GradientStop {
+                                position: 0.0
+                                color: runTileMa.containsMouse
+                                       ? root.withAlpha(root.tAccent, 0.22)
+                                       : root.withAlpha(root.tBright, 0.08)
+                            }
+                            GradientStop {
+                                position: 1.0
+                                color: runTileMa.containsMouse
+                                       ? root.withAlpha(root.tBright, 0.09)
+                                       : root.withAlpha(root.tBright, 0.02)
+                            }
+                        }
+                        border.color: runTileMa.containsMouse
+                                      ? root.withAlpha(root.tAccent, 0.58)
+                                      : root.withAlpha(root.tBright, 0.14)
                         border.width: 1
                         scale: runTileMa.pressed ? 0.96 : 1.0
                         Behavior on scale { NumberAnimation { duration: 100 } }
@@ -381,13 +554,15 @@ Item {
                                 Layout.alignment: Qt.AlignHCenter
                                 name: modelData.icon
                                 size: 18
-                                color: runTileMa.containsMouse ? "#ffffff" : "#e5e5e5"
+                                color: runTileMa.containsMouse
+                                       ? ((appTheme && appTheme.textBright) ? appTheme.textBright : "#ffffff")
+                                       : ((appTheme && appTheme.textPrimary) ? appTheme.textPrimary : "#e5e5e5")
                             }
 
                             Text {
                                 Layout.alignment: Qt.AlignHCenter
                                 text: modelData.label
-                                color: "#ffffff"
+                                color: (appTheme && appTheme.textBright) ? appTheme.textBright : "#ffffff"
                                 font.pixelSize: 11
                                 font.weight: Font.DemiBold
                                 font.family: appTheme ? appTheme.fontFamilyUi : "Segoe UI"
@@ -396,7 +571,7 @@ Item {
                             Text {
                                 Layout.alignment: Qt.AlignHCenter
                                 text: modelData.shortcut
-                                color: "#a3a3a3"
+                                color: (appTheme && appTheme.textMuted) ? appTheme.textMuted : "#a3a3a3"
                                 font.pixelSize: 9
                                 font.family: appTheme ? appTheme.fontFamilyUi : "Segoe UI"
                             }

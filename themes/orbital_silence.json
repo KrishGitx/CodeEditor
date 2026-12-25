@@ -1,0 +1,203 @@
+{
+  "id": "orbital_silence",
+  "name": "Orbital Silence",
+  "type": "dark",
+  "category": "theme",
+  "color": "#090a0c",
+  "palette": [
+    "#050506",
+    "#2f3136",
+    "#f2f4f7"
+  ],
+  "bgRoot": "#00000000",
+  "bgHeader": "#7c050507",
+  "bgPanel": "#4e050507",
+  "bgEditor": "#9a060608",
+  "bgSidebar": "#7a050507",
+  "bgTerminal": "#8e040406",
+  "bgSurface": "#32141418",
+  "bgSurfaceHover": "#20f0f2f5",
+  "bgSurfaceActive": "#30f0f2f5",
+  "bgSelected": "#36d8dce2",
+  "bgInput": "#58060608",
+  "bgPopup": "#ec090a0c",
+  "borderSubtle": "#22f0f2f5",
+  "borderNormal": "#3af0f2f5",
+  "borderFocus": "#96f2f4f7",
+  "borderCurrentLine": "#16f0f2f5",
+  "textPrimary": "#e6e8ec",
+  "textSecondary": "#b0b4bc",
+  "textMuted": "#828791",
+  "textDisabled": "#535760",
+  "textBright": "#ffffff",
+  "accent": "#e4e7ec",
+  "accentHover": "#ffffff",
+  "accentActive": "#b4b9c2",
+  "accentMuted": "#28e4e7ec",
+  "terminalPrompt": "#f0f2f5",
+  "success": "#c8d6ce",
+  "warning": "#ddd8cc",
+  "error": "#d9b4b8",
+  "info": "#cfd8e0",
+  "synKeyword": "#ffffff",
+  "synFunction": "#d6dce4",
+  "synString": "#c2cfc8",
+  "synNumber": "#ddd6c8",
+  "synComment": "#7e838d",
+  "synType": "#e4e7ec",
+  "synCurrentLine": "#18f0f2f5",
+  "synSelection": "#4c5c626d",
+  "editorLineNumberForeground": "#767b84",
+  "editorLineNumberActiveForeground": "#ffffff",
+  "editorIndentGuideBackground": "#20f0f2f5",
+  "editorIndentGuideActiveBackground": "#4af0f2f5",
+  "background": "#00000000",
+  "foreground": "#e6e8ec",
+  "syntax": {
+    "keywords": "#ffffff",
+    "functions": "#d6dce4",
+    "strings": "#c2cfc8",
+    "numbers": "#ddd6c8",
+    "comments": "#7e838d",
+    "types": "#e4e7ec",
+    "properties": "#cfd4dc",
+    "variables": "#e6e8ec",
+    "operators": "#b8bdc6",
+    "preprocessor": "#d6c8cc",
+    "paren": "#d0d4db",
+    "bracket": "#b0b5be",
+    "brace": "#e2e5ea",
+    "angle": "#bec9c4",
+    "semicolon": "#878c96",
+    "colon": "#adb2bb",
+    "current_line": "#18f0f2f5",
+    "selection": "#4c5c626d"
+  },
+  "windowBackdrop": {
+    "enabled": true,
+    "blur": 0.42,
+    "tint": "#050507"
+  },
+  "chrome": {
+    "windowBorderVisible": true,
+    "windowBorderColor": "#30f0f2f5"
+  },
+  "visuals": {
+    "fallbackColor": "#050506",
+    "baseGradients": [
+      {
+        "id": "deepSpace",
+        "type": "linear",
+        "orientation": "vertical",
+        "opacity": 1.0,
+        "stops": [
+          {
+            "position": 0.0,
+            "color": "#ff020203"
+          },
+          {
+            "position": 0.55,
+            "color": "#ff0a0b0e"
+          },
+          {
+            "position": 1.0,
+            "color": "#ff040405"
+          }
+        ]
+      }
+    ],
+    "layers": [
+      {
+        "id": "spaceField",
+        "source": "assets/orbital_silence/orbital-space.png",
+        "anchor": "center",
+        "widthRatio": 1.24,
+        "heightRatio": 1.24,
+        "fillMode": "preserve-crop",
+        "opacity": 1.0,
+        "z": 0,
+        "motion": {
+          "driftXRatio": 0.06,
+          "driftYRatio": 0.018,
+          "durationMs": 28000
+        }
+      },
+      {
+        "id": "earthGlobe",
+        "source": "assets/orbital_silence/orbital-earth-globe.png",
+        "anchor": "top-center",
+        "widthRatio": 1.38,
+        "heightRatio": 2.45,
+        "yOffsetRatio": 0.56,
+        "fillMode": "preserve-fit",
+        "opacity": 1.0,
+        "blur": 0.24,
+        "z": 1,
+        "motion": {
+          "orbitContinuous": true,
+          "orbitPivotX": 0.5,
+          "orbitPivotY": 0.5,
+          "orbitDurationMs": 700000
+        }
+      },
+      {
+        "id": "orbitalSunriseFlare",
+        "source": "assets/orbital_silence/orbital-flare-ring.png",
+        "anchor": "top-center",
+        "widthRatio": 1.38,
+        "heightRatio": 2.45,
+        "yOffsetRatio": 0.56,
+        "fillMode": "preserve-fit",
+        "opacity": 0.96,
+        "z": 2,
+        "motion": {
+          "orbitContinuous": true,
+          "orbitReverse": true,
+          "orbitPivotX": 0.5,
+          "orbitPivotY": 0.5,
+          "orbitDurationMs": 700000,
+          "opacityMin": 0.72,
+          "opacityMax": 1.0,
+          "pulseDurationMs": 11000
+        }
+      }
+    ],
+    "overlays": {
+      "grain": {
+        "enabled": true,
+        "source": "assets/orbital_silence/orbit-grain.png",
+        "opacity": 0.032,
+        "tile": true
+      },
+      "vignette": {
+        "enabled": true,
+        "opacity": 0.34,
+        "color": "#000000"
+      }
+    },
+    "effects": {
+      "blur": {
+        "enabled": false,
+        "amount": 0.0
+      }
+    },
+    "particles": {
+      "enabled": true,
+      "type": "stars",
+      "count": 44,
+      "color": "#f4f6f8",
+      "minSize": 1.2,
+      "maxSize": 2.8,
+      "minOpacity": 0.24,
+      "maxOpacity": 0.85,
+      "highlightEvery": 5,
+      "highlightOpacity": 0.98,
+      "minDurationMs": 9000,
+      "maxDurationMs": 20000,
+      "driftX": 90,
+      "swayX": 4,
+      "halo": true,
+      "seed": 2001
+    }
+  }
+}

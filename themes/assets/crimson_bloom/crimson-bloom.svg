@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <radialGradient id="coreGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#f0b884" stop-opacity="0.42"/>
+      <stop offset="35%" stop-color="#b8242e" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#6e0e16" stop-opacity="0.0"/>
+    </radialGradient>
+    <linearGradient id="petalDark" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#5d0c14" stop-opacity="0.95"/>
+      <stop offset="65%" stop-color="#9e1d26" stop-opacity="0.92"/>
+      <stop offset="100%" stop-color="#c43339" stop-opacity="0.72"/>
+    </linearGradient>
+    <linearGradient id="petalBright" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#851720" stop-opacity="0.95"/>
+      <stop offset="55%" stop-color="#c93038" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#e35654" stop-opacity="0.80"/>
+    </linearGradient>
+    <linearGradient id="stamenGrad" x1="0%" y1="50%" x2="100%" y2="50%">
+      <stop offset="0%" stop-color="#c22931" stop-opacity="0.92"/>
+      <stop offset="72%" stop-color="#d64f52" stop-opacity="0.68"/>
+      <stop offset="100%" stop-color="#e8c391" stop-opacity="0.48"/>
+    </linearGradient>
+  </defs>
+  <circle cx="128.0" cy="128.0" r="66" fill="url(#coreGlow)"/>
+  <path d="M113.2,121.9 Q69.7,115.5 22.4,141.3 M116.0,117.4 Q83.0,100.9 36.1,108.8 M119.6,114.4 Q88.6,82.4 36.4,71.5 M124.4,112.4 Q111.2,82.3 80.4,55.2 M129.5,112.1 Q124.0,70.9 91.2,32.7 M134.4,113.3 Q159.0,75.5 203.1,49.2 M138.9,116.3 Q159.6,78.5 151.7,25.9 M142.3,120.9 Q176.4,111.8 218.9,121.5 M143.9,126.4 Q178.9,128.5 216.9,147.2 M143.4,132.4 Q176.9,153.0 194.2,200.5 M141.0,137.3 Q181.4,153.1 232.7,139.2 M136.9,141.3 Q154.9,179.1 157.1,227.0 M131.0,143.7 Q129.5,181.4 102.2,219.8 M123.6,143.4 Q121.5,188.4 150.9,234.1 M116.8,139.4 Q93.7,179.7 103.2,235.9 M112.8,133.1 Q65.5,140.2 14.4,122.6" fill="none" stroke="url(#stamenGrad)" stroke-width="2.1" stroke-linecap="round"/>
+  <circle cx="22.4" cy="141.3" r="2.6" fill="#f0c892" fill-opacity="0.82"/>
+  <circle cx="36.4" cy="71.5" r="2.6" fill="#f0c892" fill-opacity="0.82"/>
+  <circle cx="91.2" cy="32.7" r="2.6" fill="#f0c892" fill-opacity="0.82"/>
+  <circle cx="151.7" cy="25.9" r="2.6" fill="#f0c892" fill-opacity="0.82"/>
+  <circle cx="216.9" cy="147.2" r="2.6" fill="#f0c892" fill-opacity="0.82"/>
+  <circle cx="232.7" cy="139.2" r="2.6" fill="#f0c892" fill-opacity="0.82"/>
+  <circle cx="102.2" cy="219.8" r="2.6" fill="#f0c892" fill-opacity="0.82"/>
+  <circle cx="103.2" cy="235.9" r="2.6" fill="#f0c892" fill-opacity="0.82"/>
+  <path d="M128.0,128.0 Q163.5,147.0 197.8,103.3 Q169.4,112.0 128.0,128.0 Z" fill="url(#petalDark)"/>
+  <path d="M128.0,128.0 Q133.7,166.2 148.9,194.8 Q164.7,149.0 128.0,128.0 Z" fill="url(#petalDark)"/>
+  <path d="M128.0,128.0 Q100.2,156.0 129.5,200.0 Q132.3,171.2 128.0,128.0 Z" fill="url(#petalDark)"/>
+  <path d="M128.0,128.0 Q91.4,118.7 60.5,119.8 Q95.8,153.9 128.0,128.0 Z" fill="url(#petalDark)"/>
+  <path d="M128.0,128.0 Q109.7,91.2 54.9,107.1 Q84.2,115.9 128.0,128.0 Z" fill="url(#petalDark)"/>
+  <path d="M128.0,128.0 Q145.8,93.3 149.3,60.3 Q110.6,88.8 128.0,128.0 Z" fill="url(#petalDark)"/>
+  <path d="M128.0,128.0 Q166.1,117.7 164.0,65.6 Q145.9,88.5 128.0,128.0 Z" fill="url(#petalDark)"/>
+  <path d="M128.0,128.0 Q150.4,154.4 168.1,172.6 Q160.7,128.3 128.0,128.0 Z" fill="url(#petalBright)"/>
+  <path d="M128.0,128.0 Q115.1,158.1 153.4,177.9 Q142.9,155.0 128.0,128.0 Z" fill="url(#petalBright)"/>
+  <path d="M128.0,128.0 Q93.4,136.0 68.8,146.5 Q111.6,157.3 128.0,128.0 Z" fill="url(#petalBright)"/>
+  <path d="M128.0,128.0 Q104.9,104.7 72.1,131.7 Q97.4,131.7 128.0,128.0 Z" fill="url(#petalBright)"/>
+  <path d="M128.0,128.0 Q132.6,93.7 134.3,68.3 Q106.4,103.5 128.0,128.0 Z" fill="url(#petalBright)"/>
+  <path d="M128.0,128.0 Q157.7,114.3 144.7,74.6 Q135.0,97.9 128.0,128.0 Z" fill="url(#petalBright)"/>
+  <circle cx="128.0" cy="128.0" r="13.5" fill="#4f0910" fill-opacity="0.96"/>
+  <circle cx="125.5" cy="125.5" r="5.5" fill="#ef6862" fill-opacity="0.65"/>
+</svg>

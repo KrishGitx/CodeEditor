@@ -104,11 +104,11 @@ Rectangle {
         anchors.fill: parent
         spacing: 0
 
-        // 1. Explorer Header
+        // 1. Explorer Header (transparent to avoid double-tinting over bgSidebar)
         Rectangle {
             Layout.fillWidth: true
             height: 28
-            color: theme ? theme.bgHeader : "#181818"
+            color: "transparent"
 
             RowLayout {
                 anchors.fill: parent

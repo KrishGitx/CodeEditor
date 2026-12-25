@@ -9,7 +9,7 @@ import copy
 import tempfile
 import threading
 from pathlib import Path
-from PySide6.QtCore import QObject, Signal, Slot, QTimer, QCoreApplication, QThread
+from PySide6.QtCore import QObject, Signal, Slot, QTimer, QCoreApplication, QThread, QUrl
 from HighlighterEngine import DEFAULT_THEME as _DEFAULT_THEME
 
 APP_NAME       = "POD Studio"
@@ -536,12 +536,12 @@ class SettingsBackend(QObject):
 
     @Slot(result=str)
     def get_saved_theme_data(self):
-        saved_theme = self.get_value("theme", "nord")
+        saved_theme = self.get_value("theme", _DEFAULT_THEME)
         return self.get_theme_data(saved_theme)
 
     @Slot(result=str)
     def get_saved_theme_name(self):
-        return self.get_value("theme", "nord")
+        return self.get_value("theme", _DEFAULT_THEME)
 
     @Slot(result=list)
     def get_available_themes(self):
@@ -564,8 +564,6 @@ class SettingsBackend(QObject):
                             category = explicit_cat
                         elif data.get("gradientColors") or "glass" in tid or "gradient" in tid or "aurora" in tid:
                             category = "gradients"
-                        elif tid in (_DEFAULT_THEME, "midnight", "light", "paper"):
-                            category = "plain"
                         else:
                             category = "theme"
 
@@ -580,7 +578,9 @@ class SettingsBackend(QObject):
                         accent_col = str(data.get("accent", "#38bdf8"))
                         kw_col = str(data.get("synKeyword", data.get("terminalPrompt", accent_col)))
 
-                        if data.get("gradientColors"):
+                        if data.get("palette"):
+                            palette = [str(c) for c in data.get("palette") if c][:4]
+                        elif data.get("gradientColors"):
                             palette = [str(c) for c in data.get("gradientColors") if c][:4]
                         elif category == "plain":
                             palette = [base_col, surf_col, accent_col]
@@ -589,7 +589,7 @@ class SettingsBackend(QObject):
                         if not palette:
                             palette = [base_col]
 
-                        themes.append({
+                        entry = {
                             "id": tid,
                             "name": str(data.get("name", file_path.stem.capitalize())),
                             "color": str(data.get("color", data.get("bgRoot", "#181818"))),
@@ -598,47 +598,69 @@ class SettingsBackend(QObject):
                             "type": str(data.get("type", "dark")),
                             "category": category,
                             "palette": palette,
-                        })
+                        }
+                        if data.get("windowBackdrop"):
+                            entry["windowBackdrop"] = data.get("windowBackdrop")
+                        themes.append(entry)
                     except Exception as err:
                         print(f"[SettingsBackend] Error reading theme file {file_path}: {err}")
             except Exception as e:
                 print(f"[SettingsBackend] Error listing themes in {tdir}: {e}")
         return themes
 
-    @Slot(str, result=str)
-    def get_theme_data(self, name: str):
-        if not name:
-            name = _DEFAULT_THEME
-        target_name = name.lower().strip()
+    def _find_theme_file(self, name: str):
+        target_name = (name or _DEFAULT_THEME).lower().strip()
         for tdir in self._get_theme_dirs():
             direct_file = tdir / f"{target_name}.json"
             if direct_file.exists():
-                try:
-                    with open(direct_file, "r", encoding="utf-8") as f:
-                        return f.read()
-                except Exception as err:
-                    print(f"[SettingsBackend] Error reading {direct_file}: {err}")
-            # Case-insensitive search
+                return direct_file
             try:
                 for file_path in tdir.glob("*.json"):
                     if file_path.stem.lower() == target_name:
-                        try:
-                            with open(file_path, "r", encoding="utf-8") as f:
-                                return f.read()
-                        except Exception as err:
-                            print(f"[SettingsBackend] Error reading {file_path}: {err}")
+                        return file_path
             except Exception:
                 pass
+        return None
 
-        # Fallback to obsidian.json if not found
-        for tdir in self._get_theme_dirs():
-            fallback_file = tdir / "obsidian.json"
-            if fallback_file.exists():
-                try:
-                    with open(fallback_file, "r", encoding="utf-8") as f:
-                        return f.read()
-                except Exception:
-                    pass
+    @Slot(str, str, result=str)
+    def get_theme_asset_url(self, theme_id: str, rel_path: str) -> str:
+        if not rel_path or not isinstance(rel_path, str):
+            return ""
+        clean_rel = rel_path.replace("\\", "/").lstrip("/")
+        if ".." in clean_rel.split("/"):
+            return ""
+        theme_file = self._find_theme_file(theme_id)
+        if not theme_file:
+            return ""
+        try:
+            base_dir = theme_file.parent.resolve()
+            asset_path = (base_dir / clean_rel).resolve()
+            if asset_path != base_dir and base_dir not in asset_path.parents:
+                return ""
+            if asset_path.exists() and asset_path.is_file():
+                return QUrl.fromLocalFile(str(asset_path)).toString()
+        except Exception as err:
+            print(f"[SettingsBackend] Error resolving theme asset {theme_id}/{rel_path}: {err}")
+        return ""
+
+    @Slot(str, result=str)
+    def get_theme_data(self, name: str):
+        theme_file = self._find_theme_file(name)
+        if theme_file is not None:
+            try:
+                with open(theme_file, "r", encoding="utf-8") as f:
+                    return f.read()
+            except Exception as err:
+                print(f"[SettingsBackend] Error reading {theme_file}: {err}")
+
+        # Fallback to glass.json (default preserved theme) if requested theme was removed
+        fallback_file = self._find_theme_file(_DEFAULT_THEME) or self._find_theme_file("glass")
+        if fallback_file is not None:
+            try:
+                with open(fallback_file, "r", encoding="utf-8") as f:
+                    return f.read()
+            except Exception:
+                pass
         return "{}"
 
     def _ensure_default_icon_theme(self):

@@ -4398,7 +4398,9 @@ Item {
                                                 visible: inSplit
                                                 height: 29
                                                 width: inSplit ? Math.min(170, Math.max(90, secTabTitleText.contentWidth + 48)) : 0
-                                                color: index === root.secondaryTabIndex ? (theme ? theme.bgEditor : "#1e1e1e") : (secTabMa.containsMouse ? (theme ? theme.bgSurface : "#252526") : (theme ? theme.bgHeader : "#181818"))
+                                                color: index === root.secondaryTabIndex
+                                                       ? (theme ? theme.bgSurfaceActive : "#2a2d2e")
+                                                       : (secTabMa.containsMouse ? (theme ? theme.bgSurfaceHover : "#252526") : "transparent")
 
                                                 Rectangle {
                                                     anchors.right: parent.right

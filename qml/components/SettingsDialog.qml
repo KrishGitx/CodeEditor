@@ -333,14 +333,8 @@ Rectangle {
         : (typeof settingsBackend !== "undefined" && settingsBackend && settingsBackend.get_available_themes
             ? settingsBackend.get_available_themes()
             : [
-                { id: "obsidian", name: "Obsidian Dark", color: "#181818" },
-                { id: "midnight", name: "Midnight Navy", color: "#0f131a" },
-                { id: "dracula", name: "Dracula", color: "#282a36" },
-                { id: "nord", name: "Nord Arctic", color: "#2e3440" },
-                { id: "monokai", name: "Monokai Pro", color: "#272822" },
-                { id: "light", name: "Clean Light", color: "#f8f9fa" },
-                { id: "paper", name: "Paper Warm", color: "#f5f2eb" },
-                { id: "glass", name: "Frosted Glass", color: "#141822" }
+                { id: "glass", name: "Glass", color: "#11141a" },
+                { id: "alpine", name: "Alpine Snowfall", color: "#0b0e13" }
             ])
 
     ColumnLayout {

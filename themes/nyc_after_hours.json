@@ -1,0 +1,198 @@
+{
+  "id": "nyc_after_hours",
+  "name": "NYC / After Hours",
+  "type": "dark",
+  "category": "theme",
+  "color": "#0b1320",
+  "palette": [
+    "#09101b",
+    "#2f6f96",
+    "#d94854"
+  ],
+
+  "bgRoot": "#00000000",
+  "bgHeader": "#82070d16",
+  "bgPanel": "#4e070c14",
+  "bgEditor": "#9809101a",
+  "bgSidebar": "#7e070c14",
+  "bgTerminal": "#8e060a12",
+  "bgSurface": "#34101c2c",
+  "bgSurfaceHover": "#227cc8e8",
+  "bgSurfaceActive": "#327cc8e8",
+  "bgSelected": "#38295c7a",
+  "bgInput": "#58080e18",
+  "bgPopup": "#ec0a111c",
+
+  "borderSubtle": "#20a8d6f0",
+  "borderNormal": "#34a8d6f0",
+  "borderFocus": "#945cc2e6",
+  "borderCurrentLine": "#16a8d6f0",
+
+  "textPrimary": "#e2ecf4",
+  "textSecondary": "#a6b8c9",
+  "textMuted": "#7c91a6",
+  "textDisabled": "#4e6275",
+  "textBright": "#f2f7fb",
+
+  "accent": "#4fb8db",
+  "accentHover": "#7fd0eb",
+  "accentActive": "#308eb0",
+  "accentMuted": "#2c4fb8db",
+  "terminalPrompt": "#e8636d",
+
+  "success": "#8cc4ab",
+  "warning": "#e6c896",
+  "error": "#e8636d",
+  "info": "#6cc8e8",
+
+  "synKeyword": "#e8636d",
+  "synFunction": "#6cc8e8",
+  "synString": "#9ac4b5",
+  "synNumber": "#e6c896",
+  "synComment": "#7f94a8",
+  "synType": "#b8d4e8",
+  "synCurrentLine": "#16a8d6f0",
+  "synSelection": "#4c295c7a",
+
+  "editorLineNumberForeground": "#768ba0",
+  "editorLineNumberActiveForeground": "#edf4fa",
+  "editorIndentGuideBackground": "#1ea8d6f0",
+  "editorIndentGuideActiveBackground": "#48a8d6f0",
+
+  "background": "#00000000",
+  "foreground": "#e2ecf4",
+  "syntax": {
+    "keywords": "#e8636d",
+    "functions": "#6cc8e8",
+    "strings": "#9ac4b5",
+    "numbers": "#e6c896",
+    "comments": "#7f94a8",
+    "types": "#b8d4e8",
+    "properties": "#a9cae0",
+    "variables": "#e2ecf4",
+    "operators": "#b4c8d8",
+    "preprocessor": "#d97c85",
+    "paren": "#bfd2e0",
+    "bracket": "#7db8d6",
+    "brace": "#d2dce4",
+    "angle": "#8cbcb0",
+    "semicolon": "#7d92a6",
+    "colon": "#a6bacb",
+    "current_line": "#16a8d6f0",
+    "selection": "#4c295c7a"
+  },
+
+  "windowBackdrop": {
+    "enabled": true,
+    "blur": 0.42,
+    "tint": "#080f1a"
+  },
+
+  "chrome": {
+    "windowBorderVisible": true,
+    "windowBorderColor": "#2ea8d6f0"
+  },
+
+  "visuals": {
+    "fallbackColor": "#080e18",
+    "baseGradients": [
+      {
+        "id": "nycSky",
+        "type": "linear",
+        "orientation": "vertical",
+        "opacity": 1.0,
+        "stops": [
+          { "position": 0.0, "color": "#ff070d18" },
+          { "position": 0.45, "color": "#ff102236" },
+          { "position": 1.0, "color": "#ff060a10" }
+        ]
+      }
+    ],
+    "layers": [
+      {
+        "id": "nycStreetBg",
+        "source": "assets/nyc_after_hours/nyc-street-bg.jpg",
+        "anchor": "fill",
+        "fillMode": "preserve-crop",
+        "opacity": 1.0,
+        "z": 0
+      },
+      {
+        "id": "canyonFog",
+        "source": "assets/nyc_after_hours/city-haze.png",
+        "anchor": "center",
+        "widthRatio": 1.24,
+        "heightRatio": 0.48,
+        "xOffsetRatio": 0.0,
+        "yOffsetRatio": -0.05,
+        "fillMode": "stretch",
+        "opacity": 0.30,
+        "z": 1,
+        "motion": {
+          "driftXRatio": 0.06,
+          "driftYRatio": 0.01,
+          "durationMs": 22000,
+          "opacityMin": 0.18,
+          "opacityMax": 0.36,
+          "pulseDurationMs": 14000
+        }
+      },
+      {
+        "id": "streetFogLow",
+        "source": "assets/nyc_after_hours/city-haze.png",
+        "anchor": "bottom-left",
+        "widthRatio": 1.32,
+        "heightRatio": 0.22,
+        "xOffsetRatio": -0.16,
+        "yOffsetRatio": -0.02,
+        "fillMode": "stretch",
+        "opacity": 0.20,
+        "z": 2,
+        "motion": {
+          "driftXRatio": -0.05,
+          "driftYRatio": 0.006,
+          "durationMs": 20000,
+          "opacityMin": 0.12,
+          "opacityMax": 0.26,
+          "pulseDurationMs": 14000
+        }
+      }
+    ],
+    "overlays": {
+      "grain": {
+        "enabled": true,
+        "source": "assets/nyc_after_hours/city-grain.png",
+        "opacity": 0.036,
+        "tile": true
+      },
+      "vignette": {
+        "enabled": true,
+        "opacity": 0.30,
+        "color": "#040810"
+      }
+    },
+    "effects": {
+      "blur": {
+        "enabled": false,
+        "amount": 0.0
+      }
+    },
+    "particles": {
+      "enabled": true,
+      "type": "sprite",
+      "source": "assets/nyc_after_hours/rain-streak.svg",
+      "count": 42,
+      "minSize": 32,
+      "maxSize": 64,
+      "minOpacity": 0.14,
+      "maxOpacity": 0.36,
+      "minDurationMs": 1000,
+      "maxDurationMs": 2200,
+      "driftX": -26,
+      "swayX": 0,
+      "rotate": false,
+      "halo": false,
+      "seed": 1994
+    }
+  }
+}
