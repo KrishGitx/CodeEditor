@@ -1,0 +1,245 @@
+{
+  "id": "worldline_error",
+  "name": "Worldline Error",
+  "type": "dark",
+  "category": "theme",
+  "color": "#1c0407",
+  "palette": [
+    "#120204",
+    "#6b0f18",
+    "#ff525c"
+  ],
+
+  "bgRoot": "#00000000",
+  "bgHeader": "#84120305",
+  "bgPanel": "#52100305",
+  "bgEditor": "#9a120305",
+  "bgSidebar": "#800f0204",
+  "bgTerminal": "#900b0203",
+  "bgSurface": "#362a090c",
+  "bgSurfaceHover": "#24ff6b72",
+  "bgSurfaceActive": "#34ff6b72",
+  "bgSelected": "#3c8a1f28",
+  "bgInput": "#5c140406",
+  "bgPopup": "#ec180507",
+
+  "borderSubtle": "#22ff8086",
+  "borderNormal": "#3aff8086",
+  "borderFocus": "#96ff5c66",
+  "borderCurrentLine": "#16ff8086",
+
+  "textPrimary": "#f2e2e2",
+  "textSecondary": "#c4a3a6",
+  "textMuted": "#997075",
+  "textDisabled": "#634246",
+  "textBright": "#fff5f5",
+
+  "accent": "#f04e5a",
+  "accentHover": "#ff7882",
+  "accentActive": "#bd2d38",
+  "accentMuted": "#2ef04e5a",
+  "terminalPrompt": "#f04e5a",
+
+  "success": "#c4b099",
+  "warning": "#e8c28a",
+  "error": "#ff5c66",
+  "info": "#e89a9c",
+
+  "synKeyword": "#f05c68",
+  "synFunction": "#f5a08c",
+  "synString": "#e8c28a",
+  "synNumber": "#f0d4cf",
+  "synComment": "#a36d73",
+  "synType": "#d9b4bc",
+  "synCurrentLine": "#18ff6b72",
+  "synSelection": "#4c8a1f28",
+
+  "editorLineNumberForeground": "#946368",
+  "editorLineNumberActiveForeground": "#ffeded",
+  "editorIndentGuideBackground": "#20ff8086",
+  "editorIndentGuideActiveBackground": "#4aff8086",
+
+  "background": "#00000000",
+  "foreground": "#f2e2e2",
+  "syntax": {
+    "keywords": "#f05c68",
+    "functions": "#f5a08c",
+    "strings": "#e8c28a",
+    "numbers": "#f0d4cf",
+    "comments": "#a36d73",
+    "types": "#d9b4bc",
+    "properties": "#e3a8a8",
+    "variables": "#f2e2e2",
+    "operators": "#d1a6a8",
+    "preprocessor": "#ff7a82",
+    "paren": "#d9b8ba",
+    "bracket": "#e8848a",
+    "brace": "#e8d0d0",
+    "angle": "#d9b09a",
+    "semicolon": "#9e6b70",
+    "colon": "#c7999c",
+    "current_line": "#18ff6b72",
+    "selection": "#4c8a1f28"
+  },
+
+  "windowBackdrop": {
+    "enabled": true,
+    "blur": 0.42,
+    "tint": "#170305"
+  },
+
+  "chrome": {
+    "windowBorderVisible": true,
+    "windowBorderColor": "#30ff8086"
+  },
+
+  "visuals": {
+    "fallbackColor": "#140204",
+    "baseGradients": [
+      {
+        "id": "crimsonVoid",
+        "type": "linear",
+        "orientation": "vertical",
+        "opacity": 1.0,
+        "stops": [
+          { "position": 0.0, "color": "#ff0e0103" },
+          { "position": 0.5, "color": "#ff240408" },
+          { "position": 1.0, "color": "#ff0a0102" }
+        ]
+      }
+    ],
+    "layers": [
+      {
+        "id": "crimsonBg",
+        "source": "assets/worldline_error/crimson-bg.png",
+        "anchor": "fill",
+        "fillMode": "preserve-crop",
+        "opacity": 1.0,
+        "z": 0
+      },
+      {
+        "id": "codeFar",
+        "source": "assets/worldline_error/code-far.png",
+        "anchor": "center",
+        "widthRatio": 1.18,
+        "heightRatio": 1.18,
+        "fillMode": "stretch",
+        "opacity": 0.58,
+        "blur": 0.42,
+        "z": 1,
+        "motion": {
+          "driftXRatio": 0.03,
+          "driftYRatio": 0.04,
+          "durationMs": 26000,
+          "opacityMin": 0.42,
+          "opacityMax": 0.72,
+          "pulseDurationMs": 11000
+        }
+      },
+      {
+        "id": "codeMid",
+        "source": "assets/worldline_error/code-mid.png",
+        "anchor": "center",
+        "widthRatio": 1.18,
+        "heightRatio": 1.18,
+        "fillMode": "stretch",
+        "opacity": 0.52,
+        "blur": 0.28,
+        "z": 2,
+        "motion": {
+          "driftXRatio": -0.04,
+          "driftYRatio": -0.03,
+          "durationMs": 19000,
+          "opacityMin": 0.34,
+          "opacityMax": 0.68,
+          "pulseDurationMs": 8600
+        }
+      },
+      {
+        "id": "digitsStream",
+        "source": "assets/worldline_error/digits-stream.png",
+        "anchor": "center",
+        "widthRatio": 1.12,
+        "heightRatio": 1.24,
+        "fillMode": "stretch",
+        "opacity": 0.78,
+        "blur": 0.16,
+        "z": 3,
+        "motion": {
+          "driftXRatio": 0.015,
+          "driftYRatio": 0.06,
+          "durationMs": 14000,
+          "opacityMin": 0.46,
+          "opacityMax": 0.90,
+          "pulseDurationMs": 6200
+        }
+      },
+      {
+        "id": "coderChar",
+        "source": "assets/worldline_error/coder-char.png",
+        "anchor": "bottom-center",
+        "widthRatio": 0.54,
+        "heightRatio": 0.72,
+        "yOffsetRatio": 0.02,
+        "fillMode": "preserve-fit",
+        "opacity": 0.72,
+        "blur": 0.46,
+        "z": 4,
+        "motion": {
+          "opacityMin": 0.58,
+          "opacityMax": 0.78,
+          "pulseDurationMs": 5800
+        }
+      },
+      {
+        "id": "glitchBars",
+        "source": "assets/worldline_error/glitch-bars.png",
+        "anchor": "center",
+        "widthRatio": 1.12,
+        "heightRatio": 1.08,
+        "fillMode": "stretch",
+        "opacity": 0.42,
+        "z": 5,
+        "motion": {
+          "driftXRatio": 0.035,
+          "driftYRatio": 0.015,
+          "durationMs": 4200,
+          "opacityMin": 0.06,
+          "opacityMax": 0.68,
+          "pulseDurationMs": 4000
+        }
+      }
+    ],
+    "overlays": {
+      "vignette": {
+        "enabled": true,
+        "opacity": 0.36,
+        "color": "#090102"
+      }
+    },
+    "effects": {
+      "blur": {
+        "enabled": false,
+        "amount": 0.0
+      }
+    },
+    "particles": {
+      "enabled": true,
+      "type": "sparks",
+      "count": 28,
+      "color": "#ff5a66",
+      "minSize": 1.6,
+      "maxSize": 3.6,
+      "minOpacity": 0.24,
+      "maxOpacity": 0.72,
+      "highlightEvery": 5,
+      "highlightOpacity": 0.94,
+      "minDurationMs": 6000,
+      "maxDurationMs": 14000,
+      "driftX": 48,
+      "swayX": 18,
+      "halo": true,
+      "seed": 1048
+    }
+  }
+}

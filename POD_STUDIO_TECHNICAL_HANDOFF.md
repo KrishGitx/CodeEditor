@@ -66,11 +66,18 @@ User clicks theme (ThemeSettingsModal or SettingsDialog)
 2. `~/.pod_studio/themes/` (user themes)
 3. `~/.dgx_studio/themes/` (legacy user dir)
 
-Currently, built-in `themes/` contains **only two themes**:
+Currently, built-in `themes/` contains **9 themes**:
 - `themes/glass.json` (**preserved untouched**, `1608` bytes)
-- `themes/alpine.json` (`id: "alpine"`, `name: "Alpine Snowfall"`, `category: "theme"`, `7321` bytes)
+- `themes/alpine.json` (`id: "alpine"`, `name: "Alpine Snowfall"`, `category: "theme"`)
+- `themes/crimson_bloom.json` (`id: "crimson_bloom"`, `name: "Blue Hour / Crimson Bloom"`, `category: "theme"`)
+- `themes/misty_sakura.json` (`id: "misty_sakura"`, `name: "Misty Sakura"`, `category: "theme"`)
+- `themes/midnight_meadow.json` (`id: "midnight_meadow"`, `name: "Midnight Meadow"`, `category: "theme"`)
+- `themes/midnight_meadow_deep.json` (`id: "midnight_meadow_deep"`, `name: "Midnight Meadow (Layered)"`, `category: "theme"`)
+- `themes/nyc_after_hours.json` (`id: "nyc_after_hours"`, `name: "NYC / After Hours"`, `category: "theme"`)
+- `themes/orbital_silence.json` (`id: "orbital_silence"`, `name: "Orbital Silence"`, `category: "theme"`)
+- `themes/silver_moon.json` (`id: "silver_moon"`, `name: "Silver Moon / Pampas"`, `category: "theme"`)
 
-All other previously shipped themes (`dracula.json`, `light.json`, `midnight.json`, `monokai.json`, `nord.json`, `obsidian.json`, `paper.json`) were removed. `DEFAULT_THEME` in `HighlighterEngine.py` is now `"glass"`.
+`DEFAULT_THEME` in `HighlighterEngine.py` is `"glass"`.
 
 ### Registration & Classification (`SettingsBackend.get_available_themes()`)
 Each JSON file returns: `id`, `name`, `color`, `bgEditor`, `accent`, `type`, `category`, `palette`, and optional `windowBackdrop`.
@@ -97,12 +104,12 @@ Each JSON file returns: `id`, `name`, `color`, `bgEditor`, `accent`, `type`, `ca
 |---|---|---|
 | `fallbackColor` | `ThemeBackdropHost` | Solid backing shown only when `theme.enableTransparency === false`. |
 | `baseGradients[]` | `ThemeGradientLayer` | `type: "linear"` (`Rectangle` + `Gradient`) or `type: "radial"` (`QtQuick.Shapes` `Shape` + `RadialGradient`, `preferredRendererType: Shape.GeometryRenderer`). No `Canvas`! |
-| `layers[]` | `ThemeBackdropHost` | Ordered `Image` elements (`cache: true`, `smooth: true`, **no `mipmap`**). Supports `anchor` (`fill`, `bottom-fill`, `top-fill`, `top-left`, `top-right`, `bottom-left`, `bottom-right`, `top-center`, `bottom-center`, `center`, `left`, `right`), `widthRatio`, `heightRatio`, `xOffsetRatio`, `yOffsetRatio`, `fillMode` (`stretch`, `preserve-crop`, `preserve-fit`, `tile`), `opacity`, and optional `motion`. |
-| `layers[].motion` | `ThemeBackdropHost` | Optional `{ driftXRatio, driftYRatio, durationMs, opacityMin, opacityMax, pulseDurationMs }`. Uses `transform: Translate { objectName: "layerDrift" }` + `SequentialAnimation` (`Easing.InOutSine`, `Animation.Infinite`). Paused when `!visible || !animationsOn || Qt.application.state !== Qt.ApplicationActive`. |
+| `layers[]` | `ThemeBackdropHost` | Ordered `Image` elements (`cache: true`, `smooth: true`, **no `mipmap`**). Supports `anchor` (`fill`, `bottom-fill`, `top-fill`, `top-left`, `top-right`, `bottom-left`, `bottom-right`, `top-center`, `bottom-center`, `center`, `left`, `right`), `widthRatio`, `heightRatio`, `xOffsetRatio`, `yOffsetRatio`, `fillMode` (`stretch`, `preserve-crop`, `preserve-fit`, `tile`), `opacity`, optional `z`, optional cached static `blur` (`layer.enabled` + `MultiEffect`), and optional `motion`. |
+| `layers[].motion` | `ThemeBackdropHost` | Optional `{ driftXRatio, driftYRatio, durationMs, opacityMin, opacityMax, pulseDurationMs, orbitAngleDeg, orbitContinuous, orbitReverse, orbitPivotX, orbitPivotY, orbitDurationMs }`. Uses GPU `Translate` (`objectName: "layerDrift"`) and `Rotation` (`objectName: "layerOrbit"`) + native `NumberAnimation` / `SequentialAnimation`. Paused when `!visible || !animationsOn || Qt.application.state !== Qt.ApplicationActive`. |
 | `overlays.grain` / `hatch` | `ThemeAtmosphereOverlay` | `{ enabled, source, opacity, tile }`. Mouse-transparent (`enabled: false`), cached tiled `Image`. |
 | `overlays.vignette` | `ThemeAtmosphereOverlay` | `{ enabled, opacity, color }`. Four lightweight linear-gradient edge `Rectangle`s (no shaders/Canvas). |
-| `effects.blur` | `ThemeBackdropHost` | `{ enabled, amount }`. Opt-in `MultiEffect` pass (disabled in Alpine for performance). |
-| `particles` | `ThemeParticleLayer` | `{ enabled, type, count, color, minSize, maxSize, minOpacity, maxOpacity, minDurationMs, maxDurationMs, driftX, swayX }`. Hard-capped at `48` particles. Split across 3 depth planes (`far` behind layers, `mid` and `near` in front of layers, all still **behind** IDE text). |
+| `effects.blur` | `ThemeBackdropHost` | `{ enabled, amount }`. Opt-in `MultiEffect` pass (disabled by default for performance). |
+| `particles` | `ThemeParticleLayer` | `{ enabled, type, source, behindLayers, count, color, minSize, maxSize, minOpacity, maxOpacity, highlightEvery, highlightOpacity, minDurationMs, maxDurationMs, driftX, swayX, rotate, minSpinDeg, maxSpinDeg, swayRotDeg, halo, offscreenGapRatio, spawnXMin, spawnXMax, spawnYMin, spawnYMax, seed }`. Hard-capped at `48` particles; min duration floor is `800ms` (supports crisp rainfall as well as slow snow/petals/fluff). Optional `source` renders cached SVG/image sprites; `behindLayers: true` places particles at `z: 1.5` so they fall between background (`z: 0`) and foreground (`z >= 2`) layers. |
 
 **Zero-cost gating**: Both `ThemeBackdropHost` and `ThemeAtmosphereOverlay` wrap their scene trees in a `Loader` gated on `hasVisuals` / `hasOverlays`. Themes without `visuals` (like **Glass**) allocate zero backdrop items, zero textures, and zero animations.
 
@@ -265,6 +272,29 @@ Pure transparent gradients (`0.38–0.56` alpha) over syntax-highlighted code ma
 - Using `Canvas`, per-component `MultiEffect` blurs, `mipmap: true` on full-panel images, or JS `Timer`s for visual atmosphere.
 - Introducing bright full-window white backgrounds on dark atmospheric themes (always keep a dark translucent base wash / vignette behind bright artwork).
 - Relying on `parent.parent` inside `GradientStop` or parenting dynamic QML objects to `null`.
+- Double-painting translucent fills on nested chrome (keep `EditorTabBar` inactive tabs, `ExplorerPanel` header, `CodeMinimap`, and `AppHeader` corner fill single-pass/transparent — already fixed across `AppHeader.qml`, `EditorTabBar.qml`, `EditorArea.qml`, `ExplorerPanel.qml`, and `CodeMinimap.qml`).
+
+### User Visual Quality & Layering Preferences (Lessons Established Across 9 Themes)
+1. **Generate separate high-resolution layers — NOT a single flat photo and NOT low-res crops**:
+   - When building a rich scenic theme (e.g., **Silver Moon / Pampas**, **Misty Sakura**), generate **each depth plane individually** with `image-generator` (e.g., sky/moon bg, distant house, back grass, hero subject, front grass) so every layer has full crisp resolution and genuine parallax depth.
+   - Generate **one layer at a time** (sequential subagent calls) to avoid triggering HTTP 503 capacity bursts.
+   - Isolate dark foreground subjects (houses, characters, branches, skyscrapers) on a solid flat pale grey background (`#e6e7e5`), and isolate pale/white subjects (*susuki* pampas grass) on a solid flat dark charcoal-slate background (`#182530`). Extract with edge flood-fill (for enclosed subjects) or smoothstep color-distance keying (for wispy grass/feathers), then apply a subtle unified twilight color grade so all layers belong to the same lighting environment.
+2. **No cartoony SVGs for high-detail photographic subjects**:
+   - Do **not** draw hand-coded SVG houses, trees, people, or detailed pampas plumes to replace a rich photograph — use generated raster layers. Reserve SVGs for simple crisp accents (diagonal rain streaks, single sakura petals, spider-lily sprites, thin minimalist meadow grass silhouettes).
+3. **No dizzying duplicate-image sliding & no fake pasted light overlays**:
+   - Never slice and horizontally slide copies of the **same** photo on top of itself — that creates double-image ghosting and feels dizzy.
+   - Never hand-paint guessed glowing window rectangles or hard-edged triangular lamp cones over real photographs — either match seamlessly in generation or keep the real scene clean and pure.
+4. **Scenic opacity vs. IDE opacity**:
+   - Render scenic background environments at full visibility (`opacity: 1.0`) unless a specific layer is intentional mist/haze. **Only the IDE panels** (`bgEditor`, `bgSidebar`, `bgHeader`, `bgTerminal`) should be translucent so the artwork breathes clearly through.
+5. **Syntax highlighting must reflect the theme's real palette**:
+   - Pull authentic accent colors straight from the scene itself (e.g., forest green `#7ec296` + firefly lime `#d4e6a3` in Midnight Meadow, dusty sakura pink `#943456` / `#a64362` in Misty Sakura, crimson traffic light `#e8636d` + streetlamp cyan `#6cc8e8` in NYC / After Hours, monochrome silver/ivory in Orbital Silence).
+   - On mid-tone / light themes like **Misty Sakura**, darken syntax colors slightly (~12%) for crisp, comfortable reading.
+6. **Calm, natural animation pacing & visibility**:
+   - Keep motion peaceful and unhurried (e.g., continuous 360° planet spin at `280s` with opposite sunrise flare at `140s`, gentle grass sway `7.6–11s`, slow drifting valley/canyon mist `18–24s`).
+   - For sparse falling particles (like sakura petals or pampas fluff), use `highlightEvery` / `highlightOpacity` (e.g., 1 out of every 5 petals at `0.80` opacity) so particles stay legible without overwhelming the editor.
+7. **Developer Reload & Overlays**:
+   - `reloadWindow()` in `qml/main.qml` calls `theme.reloadActiveTheme()` (in `qml/Theme.qml`), which increments `assetRevision` (`?v=` cache-busting on `themeAssetUrl`), refreshes `availableThemes`, resets/reapplies `themeVisuals`, and syncs `HighlighterEngine` + DWM backdrop across all open tabs.
+   - `FileLauncherOverlay.qml` uses the same theme-adaptive glassy gradients as `TopMenuPopover.qml`, reliable deferred blur capture (`_refreshBackdrop()`), and a subtle 12% 4-edge inner shadow.
 
 ---
 

@@ -114,6 +114,33 @@ Rectangle {
 
             property real timePhase: 0.0
 
+            function _rgba(c, fallbackHex, alpha) {
+                var col = c ? Qt.color(c) : Qt.color(fallbackHex);
+                var r = Math.round(Math.max(0, Math.min(1, col.r)) * 255);
+                var g = Math.round(Math.max(0, Math.min(1, col.g)) * 255);
+                var b = Math.round(Math.max(0, Math.min(1, col.b)) * 255);
+                var a = Math.max(0, Math.min(1, alpha));
+                return "rgba(" + r + "," + g + "," + b + "," + a.toFixed(3) + ")";
+            }
+
+            function _mixColor(c1, c2, t) {
+                var a = Qt.color(c1);
+                var b = Qt.color(c2);
+                return Qt.rgba(
+                    a.r + (b.r - a.r) * t,
+                    a.g + (b.g - a.g) * t,
+                    a.b + (b.b - a.b) * t,
+                    1.0
+                );
+            }
+
+            function _isLightSurface() {
+                if (!theme || !theme.bgSidebar) return false;
+                var c = Qt.color(theme.bgSidebar);
+                var luma = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
+                return luma > 0.52;
+            }
+
             onVisibleChanged: {
                 if (visible) dreamyBgCanvas.requestPaint();
             }
@@ -122,6 +149,23 @@ Rectangle {
                 target: root
                 function onPlaybackStateChanged() {
                     if (root.visible) dreamyBgCanvas.requestPaint();
+                }
+            }
+
+            Connections {
+                target: (typeof theme !== "undefined" && theme) ? theme : null
+                ignoreUnknownSignals: true
+                function onCurrentThemeChanged() {
+                    if (dreamyBgCanvas.visible) dreamyBgCanvas.requestPaint();
+                }
+                function onAccentChanged() {
+                    if (dreamyBgCanvas.visible) dreamyBgCanvas.requestPaint();
+                }
+                function onBgSidebarChanged() {
+                    if (dreamyBgCanvas.visible) dreamyBgCanvas.requestPaint();
+                }
+                function onSynFunctionChanged() {
+                    if (dreamyBgCanvas.visible) dreamyBgCanvas.requestPaint();
                 }
             }
 
@@ -140,53 +184,61 @@ Rectangle {
                 ctx.reset();
                 ctx.clearRect(0, 0, width, height);
 
-                // Base vertical gloomy gradient: transparent at top -> moody deep dusk at bottom
+                var isLight = dreamyBgCanvas._isLightSurface();
+                var baseColor = (theme && theme.bgSidebar) ? theme.bgSidebar : "#121018";
+                var orb1Color = (theme && theme.accent) ? theme.accent : "#701a75";
+                var orb2Color = (theme && theme.synFunction) ? theme.synFunction : ((theme && theme.accentHover) ? theme.accentHover : "#0891b2");
+                var orb3Color = (theme && theme.synType) ? theme.synType : ((theme && theme.accentActive) ? theme.accentActive : "#4338ca");
+                var orb1Mid = dreamyBgCanvas._mixColor(orb1Color, baseColor, isLight ? 0.35 : 0.45);
+                var orb2Mid = dreamyBgCanvas._mixColor(orb2Color, baseColor, isLight ? 0.40 : 0.50);
+
+                // Base vertical gradient: transparent at top -> subtle theme surface depth at bottom
                 var baseGrad = ctx.createLinearGradient(0, 0, 0, height);
-                baseGrad.addColorStop(0.0, "transparent");
-                baseGrad.addColorStop(0.25, "transparent");
-                baseGrad.addColorStop(0.6, "#150d2460");
-                baseGrad.addColorStop(1.0, "#0c0817b0");
+                baseGrad.addColorStop(0.0, "rgba(0,0,0,0)");
+                baseGrad.addColorStop(0.25, "rgba(0,0,0,0)");
+                baseGrad.addColorStop(0.6, dreamyBgCanvas._rgba(baseColor, "#150d24", isLight ? 0.22 : 0.38));
+                baseGrad.addColorStop(1.0, dreamyBgCanvas._rgba(baseColor, "#0c0817", isLight ? 0.38 : 0.62));
                 ctx.fillStyle = baseGrad;
                 ctx.fillRect(0, 0, width, height);
 
                 // Floating Glowing Ambient Aurora Orbs (slow organic floating motion)
                 var p = dreamyBgCanvas.timePhase;
 
-                // Orb 1: Moody Deep Amethyst / Magenta Glowing Aura behind vinyl & controls
+                // Orb 1: Primary theme accent aura behind vinyl & controls
                 var orb1X = width * (0.4 + 0.3 * Math.sin(p * 0.8));
                 var orb1Y = height * (0.65 + 0.18 * Math.cos(p * 0.6));
                 var orb1R = Math.max(140, width * 0.85);
 
                 var grad1 = ctx.createRadialGradient(orb1X, orb1Y, 15, orb1X, orb1Y, orb1R);
-                grad1.addColorStop(0.0, "#701a7575"); // Rich moody Magenta
-                grad1.addColorStop(0.45, "#3b076445"); // Deep purple aura
-                grad1.addColorStop(1.0, "transparent");
+                grad1.addColorStop(0.0, dreamyBgCanvas._rgba(orb1Color, "#701a75", isLight ? 0.28 : 0.42));
+                grad1.addColorStop(0.45, dreamyBgCanvas._rgba(orb1Mid, "#3b0764", isLight ? 0.14 : 0.24));
+                grad1.addColorStop(1.0, "rgba(0,0,0,0)");
                 ctx.fillStyle = grad1;
                 ctx.beginPath();
                 ctx.arc(orb1X, orb1Y, orb1R, 0, Math.PI * 2);
                 ctx.fill();
 
-                // Orb 2: Dreamy Twilight Teal / Ocean Glow
+                // Orb 2: Secondary complementary theme glow
                 var orb2X = width * (0.6 - 0.28 * Math.cos(p * 0.7));
                 var orb2Y = height * (0.78 + 0.14 * Math.sin(p * 0.9));
                 var orb2R = Math.max(150, width * 0.9);
 
                 var grad2 = ctx.createRadialGradient(orb2X, orb2Y, 15, orb2X, orb2Y, orb2R);
-                grad2.addColorStop(0.0, "#0891b265"); // Dreamy Deep Teal
-                grad2.addColorStop(0.5, "#155e7535");
-                grad2.addColorStop(1.0, "transparent");
+                grad2.addColorStop(0.0, dreamyBgCanvas._rgba(orb2Color, "#0891b2", isLight ? 0.24 : 0.34));
+                grad2.addColorStop(0.5, dreamyBgCanvas._rgba(orb2Mid, "#155e75", isLight ? 0.12 : 0.18));
+                grad2.addColorStop(1.0, "rgba(0,0,0,0)");
                 ctx.fillStyle = grad2;
                 ctx.beginPath();
                 ctx.arc(orb2X, orb2Y, orb2R, 0, Math.PI * 2);
                 ctx.fill();
 
-                // Orb 3: Soft subtle bottom indigo glow
+                // Orb 3: Soft subtle bottom theme-type glow
                 var orb3X = width * 0.5;
                 var orb3Y = height * 0.92;
                 var orb3R = width * 0.8;
                 var grad3 = ctx.createRadialGradient(orb3X, orb3Y, 10, orb3X, orb3Y, orb3R);
-                grad3.addColorStop(0.0, "#4338ca40");
-                grad3.addColorStop(1.0, "transparent");
+                grad3.addColorStop(0.0, dreamyBgCanvas._rgba(orb3Color, "#4338ca", isLight ? 0.18 : 0.26));
+                grad3.addColorStop(1.0, "rgba(0,0,0,0)");
                 ctx.fillStyle = grad3;
                 ctx.beginPath();
                 ctx.arc(orb3X, orb3Y, orb3R, 0, Math.PI * 2);
